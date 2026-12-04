@@ -61,6 +61,103 @@ export class CustomersService extends BaseTenantService {
     super(prismaService);
   }
 
+  private consentPhone(phone: { countryCode: string; number: string }) {
+    return `+${phone.countryCode.replace(/\D/g, '')}${phone.number.replace(/\D/g, '').replace(/^0+/, '')}`;
+  }
+
+  async notificationConsentNotice(businessId: number) {
+    await this.validateBusinessAccess(businessId);
+    const business = await this.prismaService.business.findUniqueOrThrow({
+      where: { id: businessId },
+    });
+    return {
+      version: 'whatsapp-parcel-status-v1',
+      senderName: business.name,
+      text: `Чи погоджуєтеся ви отримувати від ${business.name} у WhatsApp на вказаний номер телефону повідомлення про статус ваших посилок? Це за бажанням. Ви можете будь-коли відмовитися, звернувшись до працівника компанії.`,
+    };
+  }
+
+  async notificationConsent(id: number, businessId: number) {
+    const customer = await this.prismaService.customerProfile.findFirst({
+      where: { id, businessId, isDeleted: false },
+      include: { phoneNumber: true },
+    });
+    if (!customer) throw new NotFoundException('Customer profile not found');
+    const events =
+      await this.prismaService.customerNotificationConsentEvent.findMany({
+        where: {
+          customerProfileId: id,
+          channel: 'WHATSAPP',
+          purpose: 'PARCEL_STATUS',
+        },
+        orderBy: { id: 'desc' },
+      });
+    const latest = events[0];
+    const granted =
+      latest?.action === 'GRANTED' &&
+      latest.phoneE164 === this.consentPhone(customer.phoneNumber);
+    return {
+      granted,
+      phoneE164: this.consentPhone(customer.phoneNumber),
+      events,
+    };
+  }
+
+  async withdrawNotificationConsent(
+    id: number,
+    businessId: number,
+    userId: number,
+  ) {
+    await this.prismaService.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "CustomerProfile" WHERE id = ${id} AND "businessId" = ${businessId} FOR UPDATE`;
+      const customer = await tx.customerProfile.findFirst({
+        where: { id, businessId, isDeleted: false },
+      });
+      if (!customer) throw new NotFoundException('Customer profile not found');
+      const latest = await tx.customerNotificationConsentEvent.findFirst({
+        where: {
+          customerProfileId: id,
+          channel: 'WHATSAPP',
+          purpose: 'PARCEL_STATUS',
+        },
+        orderBy: { id: 'desc' },
+      });
+      if (latest?.action === 'GRANTED') {
+        const { id: eventId, recordedAt, ...data } = latest;
+        await tx.customerNotificationConsentEvent.create({
+          data: {
+            ...data,
+            action: 'WITHDRAWN',
+            captureMethod: 'STAFF_RECORDED_WITHDRAWAL',
+            recordedByUserId: userId,
+          },
+        });
+      }
+    });
+    return this.notificationConsent(id, businessId);
+  }
+
+  async resolveWhatsAppParcelStatusRecipient(
+    businessId: number,
+    customerProfileId: number,
+  ) {
+    const customer = await this.prismaService.customerProfile.findFirst({
+      where: {
+        id: customerProfileId,
+        businessId,
+        isDeleted: false,
+        isActive: true,
+        OR: [{ user: null }, { user: { isBlocked: false } }],
+      },
+    });
+    if (!customer) return null;
+    const consent = await this.notificationConsent(
+      customerProfileId,
+      businessId,
+    );
+    return consent.granted ? consent.phoneE164 : null;
+  }
+
   async createProfile(
     {
       firstName,
@@ -69,10 +166,26 @@ export class CustomersService extends BaseTenantService {
       phoneNumber,
       addresses = [],
       novaPostAddresses = [],
+      whatsappParcelStatusConsent,
     }: CreateCustomerProfileDto,
     businessId: number,
+    recordedByUserId?: number,
   ): Promise<CustomerProfileDto> {
     await this.validateBusinessAccess(businessId);
+
+    const notice = whatsappParcelStatusConsent
+      ? await this.notificationConsentNotice(businessId)
+      : null;
+    if (
+      notice &&
+      (whatsappParcelStatusConsent.noticeVersion !== notice.version ||
+        whatsappParcelStatusConsent.noticeText !== notice.text ||
+        !recordedByUserId)
+    ) {
+      throw new BadRequestException(
+        'Оновіть форму та повторно підтвердьте згоду клієнта.',
+      );
+    }
 
     for (const address of addresses) {
       validateAddressMetadata(address.countryIsoCode, address);
@@ -156,6 +269,20 @@ export class CustomersService extends BaseTenantService {
         },
       });
 
+      if (notice) {
+        await prisma.customerNotificationConsentEvent.create({
+          data: {
+            customerProfileId: customerProfile.id,
+            phoneE164: this.consentPhone(phoneNumber),
+            action: 'GRANTED',
+            recordedByUserId,
+            captureMethod: 'STAFF_VERBAL',
+            noticeVersion: notice.version,
+            noticeText: notice.text,
+            senderName: notice.senderName,
+          },
+        });
+      }
       if (addresses.length > 0) {
         await prisma.address.createMany({
           data: addresses.map((addr, i) => ({
@@ -559,7 +686,34 @@ export class CustomersService extends BaseTenantService {
     );
 
     await this.prismaService.$transaction(async (prisma) => {
+      await prisma.$queryRaw`SELECT id FROM "CustomerProfile" WHERE id = ${id} FOR UPDATE`;
       if (attrs.phoneNumber && existingProfile?.phoneId) {
+        const oldPhone = await prisma.phone.findUniqueOrThrow({
+          where: { id: existingProfile.phoneId },
+        });
+        const nextPhone = { ...oldPhone, ...attrs.phoneNumber };
+        if (this.consentPhone(oldPhone) !== this.consentPhone(nextPhone)) {
+          const latest =
+            await prisma.customerNotificationConsentEvent.findFirst({
+              where: {
+                customerProfileId: id,
+                channel: 'WHATSAPP',
+                purpose: 'PARCEL_STATUS',
+              },
+              orderBy: { id: 'desc' },
+            });
+          if (latest?.action === 'GRANTED') {
+            const { id: eventId, recordedAt, ...data } = latest;
+            await prisma.customerNotificationConsentEvent.create({
+              data: {
+                ...data,
+                action: 'PHONE_CHANGED',
+                captureMethod: 'PROFILE_PHONE_CHANGE',
+                recordedByUserId: null,
+              },
+            });
+          }
+        }
         const phoneUpdateData: Prisma.PhoneUpdateInput = {};
         if (attrs.phoneNumber.number !== undefined) {
           phoneUpdateData.number = attrs.phoneNumber.number;

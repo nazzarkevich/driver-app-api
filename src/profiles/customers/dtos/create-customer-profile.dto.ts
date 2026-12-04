@@ -1,3 +1,4 @@
+import { NotificationConsentDto } from './notification-consent.dto';
 import { Gender } from '@prisma/client';
 import {
   IsArray,
@@ -15,6 +16,11 @@ import { CreatePhoneDto } from 'src/dtos/create-phone.dto';
 import { CreateCustomerNovaPostAddressDto } from './customer-nova-post-address.dto';
 
 export class CreateCustomerProfileDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => NotificationConsentDto)
+  whatsappParcelStatusConsent?: NotificationConsentDto;
+
   @IsString()
   @IsNotEmpty()
   firstName: string;

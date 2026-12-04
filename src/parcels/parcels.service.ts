@@ -2604,21 +2604,18 @@ export class ParcelsService extends BaseTenantService {
       throw new NotFoundException('Parcel not found');
     }
     if (parcel.isArchived) {
-      throw new ConflictException('Archived parcels cannot be delivered');
+      throw new ConflictException('Archived parcels cannot receive notes');
     }
-    const expectedStatus =
-      parcel.destinationType === ParcelDestinationType.NovaPostWarehouse
-        ? DeliveryStatus.AtNovaPostWarehouse
-        : DeliveryStatus.AtDestinationWarehouse;
-    if (parcel.deliveryStatus !== expectedStatus) {
-      throw new ConflictException(
-        `Parcel must be ${expectedStatus} before delivery`,
+    const trimmedContent = content.trim();
+    if (!trimmedContent || trimmedContent.length > 1000) {
+      throw new BadRequestException(
+        'Note must contain between 1 and 1000 characters',
       );
     }
 
     const note = await this.prismaService.$transaction(async (tx) => {
       const created = await tx.parcelNote.create({
-        data: { content, parcelId, userId },
+        data: { content: trimmedContent, parcelId, userId },
         include: { user: true },
       });
       await tx.auditLog.create({

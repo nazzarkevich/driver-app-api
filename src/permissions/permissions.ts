@@ -123,6 +123,7 @@ export const ROLE_PERMISSIONS: Record<UserType, Permission[]> = {
     Permission.PARCEL_STATUS_UPDATE,
     Permission.PARCEL_NOTE_CREATE,
     Permission.PARCEL_NOTE_READ,
+    Permission.PARCEL_NOTE_DELETE,
     Permission.JOURNEY_CREATE,
     Permission.JOURNEY_READ,
     Permission.JOURNEY_NOTE_READ,

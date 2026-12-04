@@ -76,8 +76,51 @@ export class CustomersController {
   async createProfile(
     @CurrentUser() currentUser: UserRequestType,
     @Body() body: CreateCustomerProfileDto,
+    @Query('businessId') businessId?: string,
   ) {
-    return this.customersService.createProfile(body, currentUser.businessId);
+    return this.customersService.createProfile(
+      body,
+      customerBusinessScope(currentUser, businessId),
+      currentUser.id,
+    );
+  }
+
+  @Get('notification-consent-notice')
+  @Permissions(Permission.CUSTOMER_CREATE)
+  consentNotice(
+    @CurrentUser() user: UserRequestType,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.customersService.notificationConsentNotice(
+      customerBusinessScope(user, businessId),
+    );
+  }
+
+  @Get(':id/notification-consent')
+  @Permissions(Permission.CUSTOMER_READ)
+  consent(
+    @CurrentUser() user: UserRequestType,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.customersService.notificationConsent(
+      id,
+      customerBusinessScope(user, businessId),
+    );
+  }
+
+  @Post(':id/notification-consent/withdraw')
+  @Permissions(Permission.CUSTOMER_UPDATE)
+  withdrawConsent(
+    @CurrentUser() user: UserRequestType,
+    @Param('id', ParseIntPipe) id: number,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.customersService.withdrawNotificationConsent(
+      id,
+      customerBusinessScope(user, businessId),
+      user.id,
+    );
   }
 
   @Get()

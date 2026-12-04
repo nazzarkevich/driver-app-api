@@ -217,6 +217,7 @@ model CustomerProfile {
   parcelsSent       Parcel[]                  @relation("sentParcels")
   user              User?
   notes             CustomerNote[]
+  notificationConsents CustomerNotificationConsentEvent[]
 
   @@index([businessId])
   @@index([email])
@@ -1052,4 +1053,22 @@ enum AuthProvider {
   Google
   Apple
   EmailPassword
+}
+
+model CustomerNotificationConsentEvent {
+  id                Int             @id @default(autoincrement())
+  customerProfileId Int
+  customerProfile   CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Restrict)
+  channel           String          @default("WHATSAPP")
+  purpose           String          @default("PARCEL_STATUS")
+  phoneE164         String
+  action            String
+  recordedAt        DateTime        @default(now())
+  recordedByUserId  Int?
+  captureMethod     String
+  noticeVersion     String
+  noticeText        String
+  senderName        String
+
+  @@index([customerProfileId, channel, purpose, id], map: "customer_notification_consent_lookup_idx")
 }
