@@ -16,7 +16,7 @@ const actor = {
 } as UserRequestType;
 describe('UsersController registry', () => {
   const service = { findAll: jest.fn(), setBlocked: jest.fn() };
-  const controller = new UsersController(service as any);
+  const controller = new UsersController(service as any, {} as any);
   beforeEach(() => jest.clearAllMocks());
   it('preserves defaults and resolves superadmin scope for reads', async () => {
     await controller.getAllUsers(1, actor);

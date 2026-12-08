@@ -1,3 +1,4 @@
+import { UserAvatarService } from './user-avatar.service';
 import { AccountDetailsUpdater } from './account-details-updater';
 import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
 import { assertCanChangeUserAccess } from './user-access';
@@ -29,6 +30,7 @@ export class UsersService {
     private readonly prismaService: PrismaService,
     private readonly auditService: AuditService,
     private readonly accountUpdater: AccountDetailsUpdater,
+    private readonly avatars: UserAvatarService,
   ) {}
 
   async findOne(
@@ -49,7 +51,14 @@ export class UsersService {
       throw new NotFoundException(`User with ID ${id} not found`);
     }
 
-    return new UserDto(user);
+    return this.withAvatar(user);
+  }
+
+  private async withAvatar(user: any) {
+    const avatarUrl = user.imageUrl?.url
+      ? await this.avatars.urlFor(user.imageUrl.url, user.id, user.businessId)
+      : null;
+    return new UserDto({ ...user, avatarUrl });
   }
 
   async updateSelf(
@@ -83,7 +92,8 @@ export class UsersService {
       }
     }
     let phone: { countryCode: string; number: string } | undefined;
-    if (body.phoneNumber !== undefined) {
+    if (body.phoneNumber === null) data.phoneNumber = { disconnect: true };
+    else if (body.phoneNumber !== undefined) {
       const input = body.phoneNumber as Record<string, unknown>;
       if (
         !input ||
@@ -139,6 +149,7 @@ export class UsersService {
         data,
         include: {
           phoneNumber: true,
+          imageUrl: true,
           business: true,
           driverProfile: true,
           courierProfile: true,
@@ -154,7 +165,7 @@ export class UsersService {
       description: 'Updated own contact profile',
       metadata: { updatedFields: Object.keys(body) },
     });
-    return new UserDto(updated);
+    return this.withAvatar(updated);
   }
 
   async findAll({

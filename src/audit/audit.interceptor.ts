@@ -34,7 +34,7 @@ export class AuditInterceptor implements NestInterceptor {
       : request.query;
     const params = addressLookup ? {} : request.params;
     if (
-      /^\/(?:api\/)?users\/me\/?$/i.test(request.path) ||
+      /^\/(?:api\/)?users\/me(?:\/avatar)?\/?$/i.test(request.path) ||
       request.path.startsWith('/public/tracking') ||
       request.path.match(/^\/shipments\/[^/]+\/tracking-links/)
     ) {

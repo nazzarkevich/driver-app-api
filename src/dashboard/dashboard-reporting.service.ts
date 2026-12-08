@@ -46,29 +46,8 @@ export class DashboardReportingService extends BaseTenantService {
     await this.validateBusinessAccess(businessId);
     return this.prismaService.$transaction(
       async (tx) => {
-        const where: Prisma.JourneyWhereInput = {
-          businessId,
-          isDeleted: false,
-          isArchived: false,
-          status: { in: [JourneyStatus.Scheduled, JourneyStatus.InTransit] },
-        };
-        const meta = pagination(
-          await tx.journey.count({ where }),
-          page,
-          ACTIVE_JOURNEYS_PAGE_SIZE,
-        );
         const [current, recentParcels, attention] = await Promise.all([
-          tx.journey.findMany({
-            where,
-            select: { id: true },
-            orderBy: [
-              { status: 'desc' },
-              { departureDate: 'asc' },
-              { id: 'asc' },
-            ],
-            take: ACTIVE_JOURNEYS_PAGE_SIZE,
-            skip: (meta.currentPage - 1) * ACTIVE_JOURNEYS_PAGE_SIZE,
-          }),
+          this.readCurrentJourneys(tx, businessId, page),
           tx.parcel.findMany({
             where: { businessId, isDeleted: false },
             select: recentParcelSelect,
@@ -81,9 +60,60 @@ export class DashboardReportingService extends BaseTenantService {
             _count: { _all: true },
           }),
         ]);
-        const ids = current.map((row) => row.id);
-        const journeys = ids.length
-          ? await tx.$queryRaw<CompactJourney[]>(Prisma.sql`
+        const unpaidCount =
+          attention.find((row) => row.paymentStatus === PaymentStatus.NotPaid)
+            ?._count._all ?? 0;
+        const partiallyPaidCount =
+          attention.find(
+            (row) => row.paymentStatus === PaymentStatus.PartiallyPaid,
+          )?._count._all ?? 0;
+        return {
+          generatedAt: new Date(),
+          current,
+          recentParcels: recentParcels.map(recentParcelRow),
+          attention: {
+            unpaidCount,
+            partiallyPaidCount,
+            totalCount: unpaidCount + partiallyPaidCount,
+          },
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+  async currentJourneys(businessId: number, page: number) {
+    await this.validateBusinessAccess(businessId);
+    return this.prismaService.$transaction(
+      (tx) => this.readCurrentJourneys(tx, businessId, page),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+  private async readCurrentJourneys(
+    tx: Prisma.TransactionClient,
+    businessId: number,
+    page: number,
+  ) {
+    const where: Prisma.JourneyWhereInput = {
+      businessId,
+      isDeleted: false,
+      isArchived: false,
+      status: { in: [JourneyStatus.Scheduled, JourneyStatus.InTransit] },
+    };
+    const meta = pagination(
+      await tx.journey.count({ where }),
+      page,
+      ACTIVE_JOURNEYS_PAGE_SIZE,
+    );
+    const current = await tx.journey.findMany({
+      where,
+      select: { id: true },
+      orderBy: [{ status: 'desc' }, { departureDate: 'asc' }, { id: 'asc' }],
+      take: ACTIVE_JOURNEYS_PAGE_SIZE,
+      skip: (meta.currentPage - 1) * ACTIVE_JOURNEYS_PAGE_SIZE,
+    });
+    const ids = current.map((row) => row.id);
+    const journeys = ids.length
+      ? await tx.$queryRaw<CompactJourney[]>(Prisma.sql`
           SELECT j.id, j."journeyNumber", j.status, j."departureDate", j."hasTrailer",
             jsonb_build_object('isoCode', origin."isoCode") AS "startCountry",
             jsonb_build_object('isoCode', destination."isoCode") AS "endCountry",
@@ -99,29 +129,10 @@ export class DashboardReportingService extends BaseTenantService {
           LEFT JOIN "User" staff ON staff.id = driver."userId" AND staff."businessId" = ${businessId}
           WHERE j."businessId" = ${businessId} AND j."isDeleted" = false AND j.id IN (${Prisma.join(ids)})
           GROUP BY j.id, origin.id, destination.id, vehicle.id`)
-          : [];
-        const items = await this.journeyRows(tx, businessId, journeys);
-        const byId = new Map(items.map((row) => [row.id, row]));
-        const unpaidCount =
-          attention.find((row) => row.paymentStatus === PaymentStatus.NotPaid)
-            ?._count._all ?? 0;
-        const partiallyPaidCount =
-          attention.find(
-            (row) => row.paymentStatus === PaymentStatus.PartiallyPaid,
-          )?._count._all ?? 0;
-        return {
-          generatedAt: new Date(),
-          current: { ...meta, items: current.map((row) => byId.get(row.id)!) },
-          recentParcels: recentParcels.map(recentParcelRow),
-          attention: {
-            unpaidCount,
-            partiallyPaidCount,
-            totalCount: unpaidCount + partiallyPaidCount,
-          },
-        };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-    );
+      : [];
+    const items = await this.journeyRows(tx, businessId, journeys);
+    const byId = new Map(items.map((row) => [row.id, row]));
+    return { ...meta, items: current.map((row) => byId.get(row.id)!) };
   }
   private async journeyRows(
     tx: Prisma.TransactionClient,

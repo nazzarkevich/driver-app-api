@@ -160,7 +160,7 @@ export class AuthController {
 
   @Get('me')
   async me(@CurrentUser() user: UserRequestType) {
-    const include: any = { phoneNumber: true, business: true };
+    const include: any = { phoneNumber: true, business: true, imageUrl: true };
 
     if (user.type === UserType.InternationalDriver) {
       include.driverProfile = true;

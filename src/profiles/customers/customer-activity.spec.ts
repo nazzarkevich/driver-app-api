@@ -1,4 +1,4 @@
-import { Prisma, UserType } from '@prisma/client';
+import { DeliveryStatus, Prisma, UserType } from '@prisma/client';
 import { CustomerActivityService } from './customer-activity.service';
 import { CustomerActivityController } from './customer-activity.controller';
 import { CustomersController } from './customers.controller';
@@ -28,12 +28,10 @@ const user = {
 function setup() {
   const tx = {
     parcel: {
-      aggregate: jest
-        .fn()
-        .mockResolvedValue({
-          _count: { id: 3 },
-          _max: { createdAt: new Date('2026-11-01T10:00:00Z') },
-        }),
+      aggregate: jest.fn().mockResolvedValue({
+        _count: { id: 3 },
+        _max: { createdAt: new Date('2026-11-01T10:00:00Z') },
+      }),
       count: jest.fn().mockResolvedValue(2),
     },
     $queryRaw: jest.fn().mockResolvedValue([
@@ -63,6 +61,10 @@ beforeEach(() => {
 describe('customer read activity', () => {
   it('summarizes unique parcels and preserves separate decimal totals per currency', async () => {
     const { service, tx, prisma } = setup();
+    tx.parcel.count
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(2)
+      .mockResolvedValueOnce(1);
     const summary = await service.getSummary(301, 3, user);
     expect(prisma.customerProfile.findFirst).toHaveBeenCalledWith({
       where: { id: 301, businessId: 3, isDeleted: false },
@@ -79,6 +81,7 @@ describe('customer read activity', () => {
     });
     expect(summary).toMatchObject({
       totalParcelCount: 3,
+      activeParcelCount: 1,
       sentParcelCount: 2,
       receivedParcelCount: 2,
       paidTotals: [
@@ -86,6 +89,22 @@ describe('customer read activity', () => {
         { currency: 'UAH', amount: '1200.00' },
         { currency: null, amount: '12.00' },
       ],
+    });
+    expect(tx.parcel.count).toHaveBeenCalledWith({
+      where: {
+        businessId: 3,
+        isDeleted: false,
+        OR: [{ senderId: 301 }, { recipientId: 301 }],
+        isArchived: false,
+        deliveryStatus: {
+          notIn: [
+            DeliveryStatus.Delivered,
+            DeliveryStatus.Cancelled,
+            DeliveryStatus.Returned,
+            DeliveryStatus.Lost,
+          ],
+        },
+      },
     });
     const sql = tx.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(sql.values).toEqual([3, 301, 301]);
@@ -106,6 +125,7 @@ describe('customer read activity', () => {
     tx.$queryRaw.mockResolvedValue([]);
     expect(await service.getSummary(301, 3, user)).toEqual({
       totalParcelCount: 0,
+      activeParcelCount: 0,
       sentParcelCount: 0,
       receivedParcelCount: 0,
       latestParcelAt: null,

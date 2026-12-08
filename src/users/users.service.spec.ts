@@ -59,6 +59,7 @@ describe('UsersService registry and access', () => {
       { $transaction: async (fn) => fn(tx) } as any,
       audit,
       {} as any,
+      {} as any,
     );
   });
   it('blocks an admin peer, audits the selected business, and treats retries as no-ops', async () => {
@@ -200,6 +201,7 @@ describe('admin account details and linkable-account permissions', () => {
       {} as any,
       { log: jest.fn() } as any,
       updater as any,
+      {} as any,
     );
     jest
       .spyOn(service, 'findOne')
@@ -223,7 +225,12 @@ describe('admin account details and linkable-account permissions', () => {
   it('supports selected-business editing and explicit phone removal without changing relationship fields', async () => {
     const updater = { update: jest.fn() };
     const audit = { log: jest.fn() };
-    const service = new UsersService({} as any, audit as any, updater as any);
+    const service = new UsersService(
+      {} as any,
+      audit as any,
+      updater as any,
+      {} as any,
+    );
     jest
       .spyOn(service, 'findOne')
       .mockResolvedValue({ ...original, businessId: 4 } as any);
@@ -250,7 +257,12 @@ describe('admin account details and linkable-account permissions', () => {
     paginate.mockReturnValue({
       withPages: jest.fn().mockResolvedValue([[], {}]),
     });
-    const service = new UsersService({} as any, {} as any, {} as any);
+    const service = new UsersService(
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
     await service.findAll({
       page: 1,
       currentUser: actor,

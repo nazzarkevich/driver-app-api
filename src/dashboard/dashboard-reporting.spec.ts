@@ -99,6 +99,31 @@ describe('compact management reporting', () => {
       ...paymentAttentionWhere(),
     });
   });
+  it('paginates current journeys without reading recent parcels or attention counts', async () => {
+    const { service, tx } = setup();
+    tx.parcel.groupBy.mockResolvedValueOnce([
+      { journeyId: 11, _count: { _all: 10 }, _sum: { weight: '200' } },
+    ]);
+    tx.$queryRaw
+      .mockResolvedValueOnce([journey])
+      .mockResolvedValueOnce([
+        { journeyId: 11, currency: 'GBP', amount: '25.25' },
+      ]);
+    const result = await service.currentJourneys(3, 2);
+    expect(result).toMatchObject({
+      currentPage: 2,
+      pageCount: 3,
+      items: [{ id: 11, parcelCount: 10 }],
+    });
+    expect(tx.parcel.findMany).not.toHaveBeenCalled();
+    expect(tx.parcel.groupBy).toHaveBeenCalledTimes(1);
+    expect(tx.parcel.groupBy.mock.calls[0][0].by).toEqual(['journeyId']);
+    expect(tx.journey.findMany.mock.calls[0][0]).toMatchObject({
+      take: 3,
+      skip: 3,
+      where: { businessId: 3, isDeleted: false, isArchived: false },
+    });
+  });
   it('skips journey ledger reads when active journeys are empty', async () => {
     const { service, tx } = setup();
     tx.journey.count.mockResolvedValue(0);

@@ -100,6 +100,8 @@ export class UserDto {
   })
   businessId: number;
   imageId: number;
+  @ApiProperty({ required: false, nullable: true })
+  avatarUrl?: string | null;
   phoneNumber?: { countryCode: string; number: string } | null;
 
   constructor(partial: any) {

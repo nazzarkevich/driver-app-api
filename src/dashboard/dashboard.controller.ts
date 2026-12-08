@@ -40,6 +40,17 @@ export class DashboardController {
       dashboardInteger(page, 1, 2147483647),
     );
   }
+  @Get('current-journeys')
+  currentJourneys(
+    @CurrentUser() user: UserRequestType,
+    @Query('businessId') businessId?: string,
+    @Query('page') page?: string,
+  ) {
+    return this.reporting.currentJourneys(
+      dashboardBusiness(user, businessId),
+      dashboardInteger(page, 1, 2147483647),
+    );
+  }
   @Get('monthly')
   monthly(
     @CurrentUser() user: UserRequestType,

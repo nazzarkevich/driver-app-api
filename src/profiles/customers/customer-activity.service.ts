@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { DeliveryStatus, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { BaseTenantService } from 'src/common/base-tenant.service';
 import { ParcelsService } from 'src/parcels/parcels.service';
@@ -60,7 +60,7 @@ export class CustomerActivityService extends BaseTenantService {
         isDeleted: false,
         OR: [{ senderId: id }, { recipientId: id }],
       };
-      const [all, sent, received, paidTotals] = await Promise.all([
+      const [all, sent, received, active, paidTotals] = await Promise.all([
         tx.parcel.aggregate({
           where,
           _count: { id: true },
@@ -71,6 +71,20 @@ export class CustomerActivityService extends BaseTenantService {
         }),
         tx.parcel.count({
           where: { businessId, isDeleted: false, recipientId: id },
+        }),
+        tx.parcel.count({
+          where: {
+            ...where,
+            isArchived: false,
+            deliveryStatus: {
+              notIn: [
+                DeliveryStatus.Delivered,
+                DeliveryStatus.Cancelled,
+                DeliveryStatus.Returned,
+                DeliveryStatus.Lost,
+              ],
+            },
+          },
         }),
         tx.$queryRaw<
           Array<{ currency: string | null; amount: Prisma.Decimal }>
@@ -84,6 +98,7 @@ export class CustomerActivityService extends BaseTenantService {
       ]);
       return {
         totalParcelCount: all._count.id,
+        activeParcelCount: active,
         sentParcelCount: sent,
         receivedParcelCount: received,
         latestParcelAt: all._max.createdAt,

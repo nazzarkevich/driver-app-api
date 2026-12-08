@@ -1,6 +1,10 @@
 import { UserType } from '@prisma/client';
 import { DashboardService } from './dashboard.service';
-import { dashboardBusiness, dashboardInteger } from './dashboard.controller';
+import {
+  DashboardController,
+  dashboardBusiness,
+  dashboardInteger,
+} from './dashboard.controller';
 import { collectionTotals, pagination } from './dashboard.contracts';
 import type { UserRequestType } from 'src/users/decorators/current-user.decorator';
 
@@ -88,6 +92,23 @@ function setup() {
 }
 
 describe('management dashboard', () => {
+  it('applies management permissions and business scope before current journey pagination', () => {
+    const reporting = { currentJourneys: jest.fn() };
+    const controller = new DashboardController({} as never, reporting as never);
+    controller.currentJourneys(user, '3', '2');
+    expect(reporting.currentJourneys).toHaveBeenCalledWith(3, 2);
+    reporting.currentJourneys.mockClear();
+    expect(() =>
+      controller.currentJourneys(
+        { ...user, type: UserType.Customer },
+        '3',
+        '2',
+      ),
+    ).toThrow();
+    expect(() => controller.currentJourneys(user, '4', '2')).toThrow();
+    expect(() => controller.currentJourneys(user, '3', '0')).toThrow();
+    expect(reporting.currentJourneys).not.toHaveBeenCalled();
+  });
   it('limits access to management and validates business overrides', () => {
     expect(dashboardBusiness(user)).toBe(3);
     expect(() => dashboardBusiness(user, '4')).toThrow();

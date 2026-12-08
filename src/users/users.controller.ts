@@ -1,3 +1,9 @@
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  UserAvatarService,
+  MAX_AVATAR_BYTES,
+  AvatarUpload,
+} from './user-avatar.service';
 import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
 import {
   BadRequestException,
@@ -14,6 +20,8 @@ import {
   Put,
   Query,
   UseGuards,
+  UseInterceptors,
+  UploadedFile,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
@@ -37,8 +45,33 @@ import { resolveBusinessScope } from 'src/common/business-scope';
 @ApiTags('User')
 @Controller('users')
 export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
+  constructor(
+    private readonly usersService: UsersService,
+    private readonly avatars: UserAvatarService,
+  ) {}
 
+  @Post('me/avatar')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_AVATAR_BYTES, files: 1, fields: 0 },
+    }),
+  )
+  async uploadMyAvatar(
+    @CurrentUser() actor: UserRequestType,
+    @UploadedFile() file: AvatarUpload,
+  ) {
+    return {
+      ...(await this.avatars.upload(actor, file)),
+      allowedApps: getAllowedAppsForUser(actor),
+    };
+  }
+  @Delete('me/avatar')
+  async removeMyAvatar(@CurrentUser() actor: UserRequestType) {
+    return {
+      ...(await this.avatars.remove(actor)),
+      allowedApps: getAllowedAppsForUser(actor),
+    };
+  }
   @Patch('me')
   async updateMyProfile(
     @Body() body: Record<string, unknown>,
