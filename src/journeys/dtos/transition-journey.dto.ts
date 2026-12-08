@@ -1,3 +1,4 @@
+import { Transform } from 'class-transformer';
 import { IsDateString, IsNotEmpty, IsString, MaxLength } from 'class-validator';
 
 export class TransitionJourneyDto {
@@ -6,6 +7,7 @@ export class TransitionJourneyDto {
 }
 
 export class CancelJourneyDto extends TransitionJourneyDto {
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
   @MaxLength(1000)

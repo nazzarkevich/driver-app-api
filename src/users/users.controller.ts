@@ -16,6 +16,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { SetUserBlockedDto } from './dtos/set-user-blocked.dto';
+import { UserType } from '@prisma/client';
 import { UserDto } from './dtos/user.dto';
 import { UsersService } from './users.service';
 import { Pagination } from 'src/dtos/pagination.dto';
@@ -50,10 +52,47 @@ export class UsersController {
   async getAllUsers(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @CurrentUser() currentUser: UserRequestType,
+    @Query('businessId') businessId?: string,
+    @Query('search') search?: string,
+    @Query('type') type?: string,
+    @Query('isBlocked') isBlocked?: string,
   ): Promise<Pagination<UserDto>> {
-    const users = await this.usersService.findAll({ page, currentUser });
+    if (page < 1) throw new BadRequestException('Invalid page');
+    if (
+      type !== undefined &&
+      !Object.values(UserType).includes(type as UserType)
+    )
+      throw new BadRequestException('Invalid user type');
+    if (isBlocked !== undefined && !['true', 'false'].includes(isBlocked))
+      throw new BadRequestException('Invalid blocked status');
+    const users = await this.usersService.findAll({
+      page,
+      currentUser: {
+        ...currentUser,
+        businessId: resolveBusinessScope(currentUser, businessId),
+      },
+      search,
+      type: type as UserType | undefined,
+      isBlocked: isBlocked === undefined ? undefined : isBlocked === 'true',
+    });
 
     return users;
+  }
+
+  @Patch(':id/block')
+  @Permissions(Permission.USER_BLOCK)
+  setBlocked(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: SetUserBlockedDto,
+    @CurrentUser() actor: UserRequestType,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.usersService.setBlocked(
+      id,
+      body.isBlocked,
+      actor,
+      resolveBusinessScope(actor, businessId),
+    );
   }
 
   @Get('pending-staff')

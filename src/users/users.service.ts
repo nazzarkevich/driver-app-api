@@ -1,3 +1,4 @@
+import { assertCanChangeUserAccess } from './user-access';
 import {
   BadRequestException,
   ForbiddenException,
@@ -156,17 +157,82 @@ export class UsersService {
   async findAll({
     page,
     currentUser,
+    search,
+    type,
+    isBlocked,
   }: {
     page: number;
     currentUser: UserRequestType;
+    search?: string;
+    type?: UserType;
+    isBlocked?: boolean;
   }): Promise<Pagination<UserDto>> {
+    const trimmedSearch = search?.trim();
+    const compactPhone = trimmedSearch?.replace(/[\s().-]/g, '');
+    const terms =
+      compactPhone && /^\+?\d+$/.test(compactPhone)
+        ? [compactPhone]
+        : trimmedSearch?.split(/\s+/);
     const [usersWithPagination, metadata] = await prismaWithPagination.user
       .paginate({
-        where: { businessId: currentUser.businessId, isDeleted: false },
+        where: {
+          businessId: currentUser.businessId,
+          isDeleted: false,
+          type,
+          isBlocked,
+          ...(trimmedSearch
+            ? {
+                AND: terms.map((term) => ({
+                  OR: [
+                    {
+                      firstName: {
+                        contains: term,
+                        mode: 'insensitive' as const,
+                      },
+                    },
+                    {
+                      lastName: {
+                        contains: term,
+                        mode: 'insensitive' as const,
+                      },
+                    },
+                    {
+                      email: { contains: term, mode: 'insensitive' as const },
+                    },
+                    {
+                      phoneNumber: {
+                        OR: [
+                          {
+                            number: {
+                              contains:
+                                term
+                                  .replace(/\D/g, '')
+                                  .replace(/^0(?=\d{9,10}$)/, '') || term,
+                            },
+                          },
+                          ...(term.startsWith('+') && term.length > 2
+                            ? Array.from(
+                                { length: Math.min(4, term.length - 2) },
+                                (_, index) => ({
+                                  countryCode: term.slice(0, index + 2),
+                                  number: { contains: term.slice(index + 2) },
+                                }),
+                              )
+                            : []),
+                        ],
+                      },
+                    },
+                  ],
+                })),
+              }
+            : {}),
+        },
         include: {
+          phoneNumber: true,
           courierProfile: true,
           driverProfile: true,
         },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       })
       .withPages({ page });
 
@@ -176,6 +242,60 @@ export class UsersService {
       items: users,
       ...metadata,
     };
+  }
+
+  async setBlocked(
+    id: number,
+    isBlocked: boolean,
+    actor: UserRequestType,
+    businessId: number,
+  ): Promise<UserDto> {
+    if (!actor.isAdmin && !actor.isSuperAdmin)
+      throw new ForbiddenException({
+        code: 'USER_ACCESS_FORBIDDEN',
+        message: 'Admin access required',
+      });
+    if (!actor.isSuperAdmin && businessId !== actor.businessId)
+      throw new ForbiddenException({
+        code: 'USER_ACCESS_FORBIDDEN',
+        message: 'Cannot access another business',
+      });
+    if (typeof isBlocked !== 'boolean')
+      throw new BadRequestException('Invalid blocked status');
+    const result = await this.prismaService.$transaction(async (tx) => {
+      const where = { id, businessId, isDeleted: false };
+      const target = await tx.user.findFirst({ where });
+      if (!target) throw new NotFoundException('User not found');
+      assertCanChangeUserAccess(actor, target);
+      const changed = await tx.user.updateMany({
+        where: { ...where, isSuperAdmin: false, isBlocked: !isBlocked },
+        data: { isBlocked },
+      });
+      const user = await tx.user.findFirst({
+        where,
+        include: {
+          phoneNumber: true,
+          driverProfile: true,
+          courierProfile: true,
+        },
+      });
+      if (!user) throw new NotFoundException('User not found');
+      assertCanChangeUserAccess(actor, user);
+      return { user, changed: changed.count > 0 };
+    });
+    if (result.changed)
+      await this.auditService.log({
+        userId: actor.id,
+        businessId,
+        action: isBlocked ? AuditAction.BLOCK : AuditAction.UNBLOCK,
+        entityType: 'User',
+        entityId: String(id),
+        description: isBlocked
+          ? 'Blocked user account'
+          : 'Unblocked user account',
+        metadata: { isBlocked },
+      });
+    return new UserDto(result.user);
   }
 
   async update(

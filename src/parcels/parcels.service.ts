@@ -1,3 +1,4 @@
+import { paymentAttentionWhere } from './payment-attention';
 import {
   canAssignParcelPickup,
   pickupCollectorWhere,
@@ -241,11 +242,13 @@ export class ParcelsService extends BaseTenantService {
     driverId?: number,
     journeyId?: number,
     customerId?: number,
+    needsPayment = false,
   ): Promise<Pagination<ParcelDto> | ParcelDto[]> {
     await this.validateBusinessAccess(businessId, currentUser);
 
     const baseWhere = this.getBusinessWhere(businessId, {}, currentUser);
     const conditions: any[] = [];
+    if (needsPayment) conditions.push(paymentAttentionWhere());
 
     if (currentUser && CUSTOMER_TYPES.includes(currentUser.type)) {
       const user = await this.prismaService.user.findUnique({

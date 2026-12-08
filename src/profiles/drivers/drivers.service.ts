@@ -1,3 +1,4 @@
+import { assertCanChangeUserAccess } from '../../users/user-access';
 import { StaffAccountUpdater } from '../staff-account-updater';
 import {
   BadRequestException,
@@ -295,6 +296,7 @@ export class DriversService {
           select: {
             id: true,
             isBlocked: true,
+            isSuperAdmin: true,
             firstName: true,
             lastName: true,
           },
@@ -305,6 +307,8 @@ export class DriversService {
     if (!profile) {
       throw new NotFoundException('Driver profile not found');
     }
+
+    assertCanChangeUserAccess(currentUser, profile.user);
 
     const newIsBlocked = !profile.user.isBlocked;
 

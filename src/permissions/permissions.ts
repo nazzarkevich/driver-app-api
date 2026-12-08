@@ -76,6 +76,7 @@ export enum Permission {
   VEHICLE_UPDATE = 'vehicle:update',
 
   USER_READ = 'user:read',
+  USER_BLOCK = 'user:block',
   USER_ROLE_UPDATE = 'user:role:update',
   USER_DELETE = 'user:delete',
 
@@ -355,8 +356,11 @@ export const ADMIN_EXTRA_PERMISSIONS: Permission[] = [
   Permission.TARIFF_GROUP_UPDATE,
   Permission.TARIFF_DELETE,
   Permission.TARIFF_GROUP_DELETE,
+  Permission.JOURNEY_CREATE,
   Permission.JOURNEY_READ,
   Permission.JOURNEY_START,
+  Permission.JOURNEY_COMPLETE,
+  Permission.JOURNEY_UPDATE,
   Permission.DRIVER_PROFILE_CREATE,
   Permission.DRIVER_PROFILE_READ,
   Permission.DRIVER_PROFILE_UPDATE,
@@ -384,6 +388,8 @@ export const ADMIN_EXTRA_PERMISSIONS: Permission[] = [
   Permission.CUSTOMER_GRANT_ACCESS,
   Permission.VEHICLE_CREATE,
   Permission.VEHICLE_UPDATE,
+  Permission.USER_READ,
+  Permission.USER_BLOCK,
   Permission.USER_DELETE,
   Permission.USER_ROLE_UPDATE,
 ];

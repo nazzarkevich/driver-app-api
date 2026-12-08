@@ -16,6 +16,7 @@ export class JourneyDto {
   businessId: number;
   vehicle: Vehicle;
   isCompleted: boolean;
+  isArchived: boolean;
   status: JourneyStatus;
   actualDepartureAt: Date | null;
   closedAt: Date | null;

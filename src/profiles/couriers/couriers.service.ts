@@ -1,3 +1,4 @@
+import { assertCanChangeUserAccess } from '../../users/user-access';
 import { StaffAccountUpdater } from '../staff-account-updater';
 import {
   BadRequestException,
@@ -344,6 +345,7 @@ export class CouriersService {
           select: {
             id: true,
             isBlocked: true,
+            isSuperAdmin: true,
             firstName: true,
             lastName: true,
           },
@@ -354,6 +356,8 @@ export class CouriersService {
     if (!profile) {
       throw new NotFoundException('Courier profile not found');
     }
+
+    assertCanChangeUserAccess(currentUser, profile.user);
 
     const newIsBlocked = !profile.user.isBlocked;
 

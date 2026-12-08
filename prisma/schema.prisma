@@ -221,6 +221,7 @@ model CustomerProfile {
 
   @@index([businessId])
   @@index([email])
+  @@index([businessId, isDeleted, createdAt], map: "customer_dashboard_created_idx")
 }
 
 model CustomerNote {
@@ -384,6 +385,7 @@ model Parcel {
   @@index([pickedUpByDriverId])
   @@index([deliveredByCourierId])
   @@index([deliveredByDriverId])
+  @@index([businessId, journeyId, isDeleted, pickedUpAt, pickedUpByDriverId], map: "parcel_dashboard_pickup_idx")
 }
 
 model Address {
@@ -536,6 +538,7 @@ model Journey {
   @@index([businessId, departureDate])
   @@index([startCountryId])
   @@index([endCountryId])
+  @@index([businessId, isDeleted, status, departureDate, id], map: "journey_dashboard_status_idx")
 }
 
 model Image {
@@ -763,6 +766,7 @@ model ParcelPaymentEntry {
   @@index([parcelPriceId])
   @@index([collectorId])
   @@index([recordedById])
+  @@index([businessId, createdAt], map: "payment_dashboard_recorded_idx")
 }
 
 model ParcelPaymentRequest {

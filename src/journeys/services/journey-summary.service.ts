@@ -1,3 +1,4 @@
+import { isJourneyManager } from '../journey-access';
 import {
   ConflictException,
   ForbiddenException,
@@ -145,6 +146,7 @@ export class JourneySummaryService extends BaseTenantService {
     if (!journey) throw new NotFoundException('Journey not found');
     if (
       requireAssignment &&
+      !isJourneyManager(user) &&
       user.type === UserType.InternationalDriver &&
       !journey.driverProfiles.some(
         (driver) => driver.userId === user.id && !driver.isDeleted,

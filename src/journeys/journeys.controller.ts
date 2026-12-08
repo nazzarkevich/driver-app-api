@@ -1,3 +1,4 @@
+import { resolveBusinessScope } from 'src/common/business-scope';
 import { JourneyListItemDto } from './dtos/journey-list-item.dto';
 import {
   BadRequestException,
@@ -51,7 +52,12 @@ export class JourneysController {
   getSummary(
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneySummaryDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeySummaryService.summary(id, currentUser);
   }
 
@@ -61,7 +67,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: TransitionJourneyDto,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     await this.journeySummaryService.close(id, body, currentUser);
     return this.journeysService.findOneForUser(id, currentUser);
   }
@@ -81,7 +92,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: TransitionJourneyDto,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.completeJourney(id, body, currentUser);
   }
 
@@ -91,7 +107,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: TransitionJourneyDto,
+    @Query('businessId') businessId?: string,
   ): Promise<{ updatedCount: number }> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.deliverEligibleParcels(id, body, currentUser);
   }
 
@@ -101,7 +122,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: TransitionJourneyDto,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.startJourney(id, body, currentUser);
   }
 
@@ -111,7 +137,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: CancelJourneyDto,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.cancelJourney(id, body, currentUser);
   }
 
@@ -121,7 +152,12 @@ export class JourneysController {
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: ReverseJourneyStatusDto,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.reverseStatus(id, body, currentUser);
   }
 
@@ -164,7 +200,12 @@ export class JourneysController {
   async findJourney(
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.findOneForUser(id, currentUser);
   }
 
@@ -173,7 +214,12 @@ export class JourneysController {
   async getParcelMetrics(
     @CurrentUser() currentUser: UserRequestType,
     @Param('id', ParseIntPipe) id: number,
+    @Query('businessId') businessId?: string,
   ): Promise<JourneyParcelMetricsDto> {
+    currentUser = {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    };
     return this.journeysService.getParcelMetrics(id, currentUser);
   }
 

@@ -1,3 +1,4 @@
+import { isJourneyManager } from './journey-access';
 import { JourneyListItemDto } from './dtos/journey-list-item.dto';
 import {
   BadRequestException,
@@ -552,7 +553,14 @@ export class JourneysService extends BaseTenantService {
   ): Promise<JourneyDto> {
     const journey = await this.findOne(id, currentUser.businessId);
 
-    if (currentUser.type === UserType.InternationalDriver) {
+    if (journey.closedAt || journey.isArchived)
+      throw new ConflictException(
+        'Closed or archived journeys cannot be changed',
+      );
+    if (
+      currentUser.type === UserType.InternationalDriver &&
+      !isJourneyManager(currentUser)
+    ) {
       const ownProfile = await this.findDriverProfileForUser(
         currentUser.id,
         currentUser.businessId,
@@ -1319,13 +1327,17 @@ export class JourneysService extends BaseTenantService {
       delete updateData.vehicleId;
     }
 
-    if (currentUser.type === UserType.InternationalDriver) {
+    if (
+      currentUser.type === UserType.InternationalDriver &&
+      !isJourneyManager(currentUser)
+    ) {
       delete updateData.driverProfiles;
     }
 
     // Handle driverProfiles if provided
     if (
-      currentUser.type !== UserType.InternationalDriver &&
+      (currentUser.type !== UserType.InternationalDriver ||
+        isJourneyManager(currentUser)) &&
       attrs.driverProfiles !== undefined
     ) {
       await this.driversService.findManyByIds(

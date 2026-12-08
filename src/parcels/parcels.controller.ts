@@ -13,6 +13,8 @@ import {
   Patch,
   Query,
   UseGuards,
+  ParseBoolPipe,
+  DefaultValuePipe,
 } from '@nestjs/common';
 import { ApiTags, ApiQuery, ApiOperation, ApiBody } from '@nestjs/swagger';
 
@@ -230,6 +232,8 @@ export class ParcelsController {
     @Query('courierId') courierId?: string,
     @Query('driverId') driverId?: string,
     @Query('journeyId') journeyId?: string,
+    @Query('needsPayment', new DefaultValuePipe(false), ParseBoolPipe)
+    needsPayment?: boolean,
   ): Promise<Pagination<ParcelDto> | ParcelDto[]> {
     const pageNumber = page ? parseInt(page, 10) : undefined;
     const senderIdNumber = senderId ? parseInt(senderId, 10) : undefined;
@@ -273,6 +277,8 @@ export class ParcelsController {
       courierIdNumber,
       driverIdNumber,
       journeyIdNumber,
+      undefined,
+      needsPayment,
     );
   }
 
