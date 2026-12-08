@@ -1,3 +1,7 @@
+import {
+  PrepareCustomerAccountDto,
+  LinkCustomerAccountDto,
+} from './dtos/customer-account.dto';
 import { customerBusinessScope } from './customer-business-scope';
 import {
   Body,
@@ -244,6 +248,37 @@ export class CustomersController {
     @Param('id', ParseIntPipe) id: number,
   ) {
     return this.customersService.remove(id, currentUser.businessId);
+  }
+
+  @Post(':id/account')
+  @Permissions(Permission.CUSTOMER_GRANT_ACCESS)
+  prepareAccount(
+    @CurrentUser() actor: UserRequestType,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: PrepareCustomerAccountDto,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.customersService.prepareAccount(
+      id,
+      body.email,
+      actor,
+      customerBusinessScope(actor, businessId),
+    );
+  }
+  @Put(':id/account')
+  @Permissions(Permission.CUSTOMER_GRANT_ACCESS)
+  linkAccount(
+    @CurrentUser() actor: UserRequestType,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: LinkCustomerAccountDto,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.customersService.linkAccount(
+      id,
+      body.userId,
+      actor,
+      customerBusinessScope(actor, businessId),
+    );
   }
 
   @Post('/:id/grant-access')

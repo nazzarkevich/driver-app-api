@@ -58,6 +58,7 @@ describe('UsersService registry and access', () => {
     service = new UsersService(
       { $transaction: async (fn) => fn(tx) } as any,
       audit,
+      {} as any,
     );
   });
   it('blocks an admin peer, audits the selected business, and treats retries as no-ops', async () => {
@@ -188,5 +189,82 @@ describe('UsersService registry and access', () => {
     expect(
       phone.every((condition) => condition.number.contains.length > 0),
     ).toBe(true);
+  });
+});
+
+describe('admin account details and linkable-account permissions', () => {
+  beforeEach(() => jest.clearAllMocks());
+  it('rejects non-admins, cross-business writes and protected superadmin edits', async () => {
+    const updater = { update: jest.fn() };
+    const service = new UsersService(
+      {} as any,
+      { log: jest.fn() } as any,
+      updater as any,
+    );
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue({ ...original, isSuperAdmin: true } as any);
+    await expect(
+      service.updateDetails(
+        21,
+        { firstName: 'New' },
+        { ...actor, isAdmin: false },
+        3,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.updateDetails(21, { firstName: 'New' }, actor, 4),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.updateDetails(21, { firstName: 'New' }, actor, 3),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(updater.update).not.toHaveBeenCalled();
+  });
+  it('supports selected-business editing and explicit phone removal without changing relationship fields', async () => {
+    const updater = { update: jest.fn() };
+    const audit = { log: jest.fn() };
+    const service = new UsersService({} as any, audit as any, updater as any);
+    jest
+      .spyOn(service, 'findOne')
+      .mockResolvedValue({ ...original, businessId: 4 } as any);
+    await service.updateDetails(
+      21,
+      { email: 'new@example.com', phoneNumber: null },
+      { ...actor, isSuperAdmin: true },
+      4,
+    );
+    expect(updater.update).toHaveBeenCalledWith(
+      21,
+      4,
+      expect.objectContaining({ email: 'new@example.com', clearPhone: true }),
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ businessId: 4 }),
+    );
+    await expect(
+      service.updateDetails(21, { customerProfileId: 999 } as any, actor, 3),
+    ).rejects.toThrow();
+  });
+  it('selects only unlinked non-privileged Customer users with a login identity', async () => {
+    const paginate = prismaWithPagination.user.paginate as jest.Mock;
+    paginate.mockReturnValue({
+      withPages: jest.fn().mockResolvedValue([[], {}]),
+    });
+    const service = new UsersService({} as any, {} as any, {} as any);
+    await service.findAll({
+      page: 1,
+      currentUser: actor,
+      linkableCustomer: true,
+    });
+    expect(paginate.mock.calls[0][0].where).toMatchObject({
+      businessId: 3,
+      customerProfileId: null,
+      isBlocked: false,
+      isAdmin: false,
+      isSuperAdmin: false,
+      isDeleted: false,
+      type: 'Customer',
+      authProfiles: { some: { provider: 'Supabase' } },
+    });
   });
 });

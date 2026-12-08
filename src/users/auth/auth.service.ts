@@ -1,3 +1,4 @@
+import { registerVerifiedCustomer } from './customer-registration';
 import {
   Injectable,
   BadRequestException,
@@ -598,87 +599,13 @@ export class AuthService {
     dto: RegisterCustomerDto,
     supabaseUserId: string,
   ): Promise<{ user: UserDto }> {
-    const existing =
-      await this.authProfilesService.findByProviderId(supabaseUserId);
-    if (existing) {
-      throw new ConflictException(
-        'This Supabase account is already registered',
-      );
-    }
-
     const businessId = await this.businessesService.getDefaultBusinessId();
-
-    const customerProfile = await this.prismaService.customerProfile.findFirst({
-      where: {
-        businessId,
-        phoneNumber: {
-          number: dto.phone,
-          countryCode: dto.countryCode,
-        },
-      },
-      include: { user: true },
-    });
-
-    if (customerProfile?.user) {
-      throw new ConflictException(
-        'This customer profile already has an account',
-      );
-    }
-
-    const user = await this.prismaService.$transaction(async (prisma) => {
-      let profileId: number;
-
-      if (!customerProfile) {
-        const phone = await prisma.phone.create({
-          data: { number: dto.phone, countryCode: dto.countryCode },
-        });
-
-        const newProfile = await prisma.customerProfile.create({
-          data: {
-            businessId: businessId,
-            phoneId: phone.id,
-            firstName: dto.firstName ?? null,
-            lastName: dto.lastName ?? null,
-            email: dto.email,
-          },
-        });
-
-        profileId = newProfile.id;
-      } else {
-        profileId = customerProfile.id;
-
-        await prisma.customerProfile.update({
-          where: { id: profileId },
-          data: { email: dto.email },
-        });
-      }
-
-      const newUser = await prisma.user.create({
-        data: {
-          email: dto.email,
-          firstName: dto.firstName ?? customerProfile?.firstName ?? null,
-          lastName: dto.lastName ?? customerProfile?.lastName ?? null,
-          type: UserType.Customer,
-          businessId: businessId,
-          customerProfileId: profileId,
-        },
-        include: { phoneNumber: true },
-      });
-
-      await prisma.authProfile.create({
-        data: {
-          userId: newUser.id,
-          provider: AuthProvider.Supabase,
-          providerId: supabaseUserId,
-          email: dto.email,
-          phone: `${dto.countryCode}${dto.phone}`,
-          lastSignIn: new Date(),
-        },
-      });
-
-      return newUser;
-    });
-
-    return { user: new UserDto(user) };
+    return registerVerifiedCustomer(
+      this.prismaService,
+      this.supabaseService,
+      dto,
+      supabaseUserId,
+      businessId,
+    );
   }
 }

@@ -1,3 +1,7 @@
+import {
+  prepareCustomerAccount,
+  linkCustomerAccount,
+} from './customer-account-provisioning';
 import { lockNovaPostCustomer } from './nova-post-lifecycle';
 import {
   addressStreet,
@@ -537,6 +541,24 @@ export class CustomersService extends BaseTenantService {
         isDeleted: false,
       },
       include: {
+        ...(currentUser?.isAdmin || currentUser?.isSuperAdmin
+          ? {
+              user: {
+                where: { isDeleted: false },
+                select: {
+                  id: true,
+                  businessId: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                  isBlocked: true,
+                  type: true,
+                  isAdmin: true,
+                  isSuperAdmin: true,
+                },
+              },
+            }
+          : {}),
         phoneNumber: true,
         ...addressInclude,
         notes: {
@@ -722,9 +744,26 @@ export class CustomersService extends BaseTenantService {
           phoneUpdateData.countryCode = attrs.phoneNumber.countryCode;
         }
         if (Object.keys(phoneUpdateData).length > 0) {
-          await prisma.phone.update({
-            where: { id: existingProfile.phoneId },
-            data: phoneUpdateData,
+          const phone = {
+            countryCode: nextPhone.countryCode,
+            number: nextPhone.number,
+          };
+          const next = await prisma.phone.upsert({
+            where: { countryCode_number: phone },
+            create: phone,
+            update: {},
+          });
+          const owner = await prisma.customerProfile.findFirst({
+            where: { phoneId: next.id, id: { not: id } },
+            select: { id: true },
+          });
+          if (owner)
+            throw new ConflictException(
+              'Contact phone is already used by another customer',
+            );
+          await prisma.customerProfile.update({
+            where: { id },
+            data: { phoneId: next.id },
           });
         }
       }
@@ -1660,67 +1699,59 @@ export class CustomersService extends BaseTenantService {
     });
   }
 
+  async prepareAccount(
+    id: number,
+    email: string,
+    actor: UserRequestType,
+    businessId: number,
+  ) {
+    return prepareCustomerAccount(
+      {
+        prisma: this.prismaService,
+        supabase: this.supabaseService,
+        audit: this.auditService,
+      },
+      id,
+      email,
+      actor,
+      businessId,
+    );
+  }
+  async linkAccount(
+    id: number,
+    userId: number,
+    actor: UserRequestType,
+    businessId: number,
+  ) {
+    return linkCustomerAccount(
+      {
+        prisma: this.prismaService,
+        supabase: this.supabaseService,
+        audit: this.auditService,
+      },
+      id,
+      userId,
+      actor,
+      businessId,
+    );
+  }
   async grantAccess(
     customerProfileId: number,
     dto: GrantAccessDto,
     currentUser: UserRequestType,
   ): Promise<CustomerProfileDto> {
-    const profile = await this.prismaService.customerProfile.findUnique({
-      where: { id: customerProfileId },
-      include: { user: true },
-    });
-
-    if (!profile || profile.businessId !== currentUser.businessId) {
-      throw new NotFoundException('Customer profile not found');
-    }
-
-    if (profile.user) {
-      throw new ConflictException(
-        'This customer profile already has an account',
-      );
-    }
-
-    const { data: authData, error } =
-      await this.supabaseService.client.auth.admin.createUser({
-        email: dto.email,
-        password: dto.temporaryPassword,
-        email_confirm: true,
-      });
-
-    if (error || !authData.user) {
-      throw new BadRequestException(
-        error?.message || 'Failed to create Supabase user',
-      );
-    }
-
-    await this.prismaService.$transaction(async (prisma) => {
-      const user = await prisma.user.create({
-        data: {
-          email: dto.email,
-          firstName: profile.firstName ?? null,
-          lastName: profile.lastName ?? null,
-          type: UserType.Customer,
-          businessId: currentUser.businessId,
-          customerProfileId: profile.id,
-        },
-      });
-
-      await prisma.authProfile.create({
-        data: {
-          userId: user.id,
-          provider: AuthProvider.Supabase,
-          providerId: authData.user.id,
-          email: dto.email,
-          lastSignIn: new Date(),
-        },
-      });
-
-      await prisma.customerProfile.update({
-        where: { id: profile.id },
-        data: { email: dto.email },
-      });
-    });
-
+    await prepareCustomerAccount(
+      {
+        prisma: this.prismaService,
+        supabase: this.supabaseService,
+        audit: this.auditService,
+      },
+      customerProfileId,
+      dto.email,
+      currentUser,
+      currentUser.businessId,
+      dto.temporaryPassword,
+    );
     return this.findOne(customerProfileId, currentUser.businessId);
   }
 }

@@ -1,3 +1,5 @@
+import { AccountDetailsUpdater } from './account-details-updater';
+import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
 import { assertCanChangeUserAccess } from './user-access';
 import {
   BadRequestException,
@@ -26,6 +28,7 @@ export class UsersService {
   constructor(
     private readonly prismaService: PrismaService,
     private readonly auditService: AuditService,
+    private readonly accountUpdater: AccountDetailsUpdater,
   ) {}
 
   async findOne(
@@ -160,12 +163,14 @@ export class UsersService {
     search,
     type,
     isBlocked,
+    linkableCustomer,
   }: {
     page: number;
     currentUser: UserRequestType;
     search?: string;
     type?: UserType;
     isBlocked?: boolean;
+    linkableCustomer?: boolean;
   }): Promise<Pagination<UserDto>> {
     const trimmedSearch = search?.trim();
     const compactPhone = trimmedSearch?.replace(/[\s().-]/g, '');
@@ -180,6 +185,16 @@ export class UsersService {
           isDeleted: false,
           type,
           isBlocked,
+          ...(linkableCustomer
+            ? {
+                type: UserType.Customer,
+                isAdmin: false,
+                isSuperAdmin: false,
+                isBlocked: false,
+                customerProfileId: null,
+                authProfiles: { some: { provider: 'Supabase' as const } },
+              }
+            : {}),
           ...(trimmedSearch
             ? {
                 AND: terms.map((term) => ({
@@ -242,6 +257,64 @@ export class UsersService {
       items: users,
       ...metadata,
     };
+  }
+
+  async updateDetails(
+    id: number,
+    dto: UpdateUserDetailsDto,
+    actor: UserRequestType,
+    businessId: number,
+  ): Promise<UserDto> {
+    if (
+      (!actor.isAdmin && !actor.isSuperAdmin) ||
+      (!actor.isSuperAdmin && businessId !== actor.businessId)
+    )
+      throw new ForbiddenException('Admin access required');
+    const allowed = ['firstName', 'lastName', 'email', 'phoneNumber'];
+    if (Object.keys(dto).some((key) => !allowed.includes(key)))
+      throw new BadRequestException(
+        'Only account contact details can be updated',
+      );
+    for (const key of ['firstName', 'lastName', 'email'] as const) {
+      if (dto[key] !== undefined && typeof dto[key] !== 'string')
+        throw new BadRequestException('Invalid contact value');
+    }
+    if (
+      dto.phoneNumber !== undefined &&
+      dto.phoneNumber !== null &&
+      (typeof dto.phoneNumber.countryCode !== 'string' ||
+        typeof dto.phoneNumber.number !== 'string')
+    )
+      throw new BadRequestException('Invalid contact phone');
+    const target = await this.findOne(id, undefined, { ...actor, businessId });
+    if (target.isSuperAdmin && !actor.isSuperAdmin)
+      throw new ForbiddenException('Superadmin account is protected');
+    await this.accountUpdater.update(id, businessId, {
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      email: dto.email,
+      ...(dto.phoneNumber === null ? { clearPhone: true } : {}),
+      ...(dto.phoneNumber
+        ? {
+            phoneNumber: dto.phoneNumber.number,
+            phoneCountryCode: dto.phoneNumber.countryCode,
+          }
+        : {}),
+    });
+    await this.auditService.log({
+      userId: actor.id,
+      businessId,
+      action: AuditAction.UPDATE,
+      entityType: 'User',
+      entityId: String(id),
+      description: 'Updated account contact details',
+      metadata: { updatedFields: Object.keys(dto) },
+    });
+    return this.findOne(
+      id,
+      { phoneNumber: true, driverProfile: true, courierProfile: true },
+      { ...actor, businessId },
+    );
   }
 
   async setBlocked(
@@ -318,40 +391,44 @@ export class UsersService {
       );
     }
 
+    if (!currentUser)
+      throw new ForbiddenException('Account update requires an actor');
+    if (
+      id !== currentUser.id &&
+      !currentUser.isAdmin &&
+      !currentUser.isSuperAdmin
+    )
+      throw new ForbiddenException('Account update is forbidden');
     const user = await this.findOne(id, undefined, currentUser);
-
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    Object.assign(user, attrs);
-
-    const updatedUser = await this.prismaService.user.update({
-      where: {
-        id,
-      },
-      data: attrs,
-    });
-
-    // Log the user update action
+    if (user.isSuperAdmin && !currentUser.isSuperAdmin)
+      throw new ForbiddenException('Superadmin account is protected');
+    const allowed = [
+      'firstName',
+      'lastName',
+      'email',
+      'password',
+      'gender',
+      'dateOfBirth',
+    ];
+    if (Object.keys(attrs).some((key) => !allowed.includes(key)))
+      throw new BadRequestException('Unsupported account field');
+    await this.accountUpdater.update(id, user.businessId, attrs);
     await this.auditService.logUserAction(
-      currentUser || null,
+      currentUser,
       AuditAction.UPDATE,
       'User',
-      id.toString(),
-      `Updated user profile for ${user.firstName} ${user.lastName}`,
+      String(id),
+      'Updated account details',
       {
-        updatedFields: Object.keys(attrs),
-        previousValues: {
-          firstName: user.firstName,
-          lastName: user.lastName,
-          email: user.email,
-        },
-        newValues: attrs,
+        updatedFields: Object.keys(attrs).filter((key) => key !== 'password'),
+        credentialsChanged: attrs.password !== undefined,
       },
     );
-
-    return new UserDto(updatedUser);
+    return this.findOne(
+      id,
+      { phoneNumber: true, driverProfile: true, courierProfile: true },
+      currentUser,
+    );
   }
 
   async updateRole(

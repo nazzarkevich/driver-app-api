@@ -214,17 +214,27 @@ export class DashboardReportingService extends BaseTenantService {
               },
             }),
             tx.$queryRaw<
-              { startDate: string; endDate: string; count: number }[]
+              {
+                startDate: string;
+                endDate: string;
+                count: number;
+                fromUkCount: number;
+                fromUkraineCount: number;
+              }[]
             >(Prisma.sql`
           WITH bounds AS (SELECT ${weeklyPeriod.start}::date::timestamp AS start,
             ${weeklyPeriod.end}::date::timestamp AS finish,
             ${now}::timestamptz AT TIME ZONE 'Europe/Kyiv' AS now),
           weeks AS (SELECT generate_series(start, LEAST(finish - INTERVAL '1 week', date_trunc('week', now)), INTERVAL '1 week') AS day FROM bounds),
-          counts AS (SELECT date_trunc('week', p."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Kyiv') AS day, COUNT(*)::int AS count
-            FROM "Parcel" p CROSS JOIN bounds b WHERE p."businessId" = ${businessId} AND p."isDeleted" = false
+          counts AS (SELECT date_trunc('week', p."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Kyiv') AS day, COUNT(*)::int AS count,
+            COUNT(*) FILTER (WHERE (CASE WHEN p."originType" = 'NovaPostWarehouse' THEN 'UA' ELSE oc."isoCode" END) = 'GB')::int AS "fromUkCount",
+            COUNT(*) FILTER (WHERE (CASE WHEN p."originType" = 'NovaPostWarehouse' THEN 'UA' ELSE oc."isoCode" END) = 'UA')::int AS "fromUkraineCount"
+            FROM "Parcel" p LEFT JOIN "Address" oa ON oa.id = p."originAddressId" LEFT JOIN "Country" oc ON oc.id = oa."countryId"
+            CROSS JOIN bounds b WHERE p."businessId" = ${businessId} AND p."isDeleted" = false
               AND p."createdAt" >= (b.start AT TIME ZONE 'Europe/Kyiv' AT TIME ZONE 'UTC')
               AND p."createdAt" < (LEAST(b.finish, b.now) AT TIME ZONE 'Europe/Kyiv' AT TIME ZONE 'UTC') GROUP BY day)
-          SELECT w.day::date::text AS "startDate", (w.day + INTERVAL '6 days')::date::text AS "endDate", COALESCE(c.count, 0)::int AS count
+          SELECT w.day::date::text AS "startDate", (w.day + INTERVAL '6 days')::date::text AS "endDate", COALESCE(c.count, 0)::int AS count,
+            COALESCE(c."fromUkCount", 0)::int AS "fromUkCount", COALESCE(c."fromUkraineCount", 0)::int AS "fromUkraineCount"
           FROM weeks w LEFT JOIN counts c ON c.day = w.day ORDER BY w.day`),
             tx.$queryRaw<
               {

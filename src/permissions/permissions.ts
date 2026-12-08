@@ -77,6 +77,7 @@ export enum Permission {
 
   USER_READ = 'user:read',
   USER_BLOCK = 'user:block',
+  USER_DETAILS_UPDATE = 'user:details:update',
   USER_ROLE_UPDATE = 'user:role:update',
   USER_DELETE = 'user:delete',
 
@@ -390,6 +391,7 @@ export const ADMIN_EXTRA_PERMISSIONS: Permission[] = [
   Permission.VEHICLE_UPDATE,
   Permission.USER_READ,
   Permission.USER_BLOCK,
+  Permission.USER_DETAILS_UPDATE,
   Permission.USER_DELETE,
   Permission.USER_ROLE_UPDATE,
 ];

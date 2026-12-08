@@ -157,7 +157,13 @@ describe('compact management reporting', () => {
         { currency: 'UAH', amount: '-10.00', previousAmount: '0.00' },
       ])
       .mockResolvedValueOnce([
-        { startDate: '2026-12-01', endDate: '2026-12-06', count: 10 },
+        {
+          startDate: '2026-12-01',
+          endDate: '2026-12-06',
+          count: 10,
+          fromUkCount: 3,
+          fromUkraineCount: 6,
+        },
       ])
       .mockResolvedValueOnce([{ origin: 'UA', destination: 'GB', count: 8 }])
       .mockResolvedValueOnce([
@@ -186,6 +192,15 @@ describe('compact management reporting', () => {
     ]);
     expect(result).toMatchObject({
       month: '2026-12',
+      weeks: [
+        {
+          startDate: '2026-12-01',
+          endDate: '2026-12-06',
+          count: 10,
+          fromUkCount: 3,
+          fromUkraineCount: 6,
+        },
+      ],
       parcelCount: 10,
       totalWeightKg: 25.5,
       newCustomerCount: 3,

@@ -1,3 +1,4 @@
+import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
 import {
   BadRequestException,
   Body,
@@ -56,6 +57,7 @@ export class UsersController {
     @Query('search') search?: string,
     @Query('type') type?: string,
     @Query('isBlocked') isBlocked?: string,
+    @Query('linkableCustomer') linkableCustomer?: string,
   ): Promise<Pagination<UserDto>> {
     if (page < 1) throw new BadRequestException('Invalid page');
     if (
@@ -65,6 +67,10 @@ export class UsersController {
       throw new BadRequestException('Invalid user type');
     if (isBlocked !== undefined && !['true', 'false'].includes(isBlocked))
       throw new BadRequestException('Invalid blocked status');
+    if (linkableCustomer !== undefined && linkableCustomer !== 'true')
+      throw new BadRequestException('Invalid account filter');
+    if (linkableCustomer && !currentUser.isAdmin && !currentUser.isSuperAdmin)
+      throw new ForbiddenException('Admin access required');
     const users = await this.usersService.findAll({
       page,
       currentUser: {
@@ -72,6 +78,7 @@ export class UsersController {
         businessId: resolveBusinessScope(currentUser, businessId),
       },
       search,
+      linkableCustomer: linkableCustomer === 'true',
       type: type as UserType | undefined,
       isBlocked: isBlocked === undefined ? undefined : isBlocked === 'true',
     });
@@ -132,11 +139,28 @@ export class UsersController {
   findUser(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() actor: UserRequestType,
+    @Query('businessId') businessId?: string,
   ): Promise<UserDto> {
     return this.usersService.findOne(
       id,
       { phoneNumber: true, driverProfile: true, courierProfile: true },
+      { ...actor, businessId: resolveBusinessScope(actor, businessId) },
+    );
+  }
+
+  @Patch(':id/details')
+  @Permissions(Permission.USER_DETAILS_UPDATE)
+  updateDetails(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: UpdateUserDetailsDto,
+    @CurrentUser() actor: UserRequestType,
+    @Query('businessId') businessId?: string,
+  ) {
+    return this.usersService.updateDetails(
+      id,
+      body,
       actor,
+      resolveBusinessScope(actor, businessId),
     );
   }
 
@@ -148,7 +172,11 @@ export class UsersController {
     @CurrentUser() currentUser: UserRequestType,
   ): Promise<UserDto> {
     // Check if user is updating their own profile or is an admin
-    if (currentUser.id !== id && !currentUser.isAdmin) {
+    if (
+      currentUser.id !== id &&
+      !currentUser.isAdmin &&
+      !currentUser.isSuperAdmin
+    ) {
       throw new ForbiddenException('You can only update your own profile');
     }
 

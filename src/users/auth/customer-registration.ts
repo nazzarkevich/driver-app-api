@@ -1,0 +1,212 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { AuthProvider, Prisma, UserType } from '@prisma/client';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { SupabaseService } from 'src/supabase/supabase.service';
+import { UserDto } from '../dtos/user.dto';
+import { RegisterCustomerDto } from '../dtos/register-customer.dto';
+import {
+  customerPhoneMatchesSql,
+  normalizeCustomerPhone,
+  normalizeVerifiedCustomerPhone,
+} from './customer-phone';
+
+const unavailable = () =>
+  new ConflictException({
+    code: 'CUSTOMER_REGISTRATION_UNAVAILABLE',
+    message: 'Account registration requires administrator assistance',
+  });
+const linked = () =>
+  new ConflictException({
+    code: 'CUSTOMER_ACCOUNT_ALREADY_LINKED',
+    message: 'Use the existing account or contact an administrator',
+  });
+function assertAvailableUser(user: any, businessId: number) {
+  if (
+    user.businessId !== businessId ||
+    user.isDeleted ||
+    user.isBlocked ||
+    user.type !== UserType.Customer ||
+    user.isAdmin ||
+    user.isSuperAdmin
+  )
+    throw unavailable();
+}
+
+export async function registerVerifiedCustomer(
+  prisma: PrismaService,
+  supabase: SupabaseService,
+  dto: RegisterCustomerDto,
+  identityId: string,
+  businessId: number,
+): Promise<{ user: UserDto }> {
+  if (!identityId)
+    throw new UnauthorizedException('Verified identity is required');
+  const result = await supabase.client.auth.admin.getUserById(identityId);
+  const identity = result.data?.user;
+  if (result.error || !identity || identity.id !== identityId)
+    throw new UnauthorizedException('Verified identity is required');
+  if (!identity.phone || !identity.phone_confirmed_at)
+    throw new ForbiddenException({
+      code: 'CUSTOMER_PHONE_VERIFICATION_REQUIRED',
+      message: 'Verify your phone number before registering',
+    });
+  const phone = normalizeCustomerPhone(dto.countryCode, dto.phone);
+  const verifiedPhone = normalizeVerifiedCustomerPhone(identity.phone);
+  if (phone.e164 !== verifiedPhone.e164)
+    throw new ForbiddenException({
+      code: 'CUSTOMER_PHONE_MISMATCH',
+      message: 'Registration phone must match the verified phone',
+    });
+  if (!identity.email || !identity.email_confirmed_at)
+    throw new ForbiddenException({
+      code: 'CUSTOMER_EMAIL_VERIFICATION_REQUIRED',
+      message: 'Verify the login email before registering',
+    });
+  const email = identity.email.trim().toLowerCase();
+  if (
+    dto.email !== undefined &&
+    (typeof dto.email !== 'string' || dto.email.trim().toLowerCase() !== email)
+  )
+    throw new BadRequestException({
+      code: 'CUSTOMER_LOGIN_EMAIL_MISMATCH',
+      message: 'Login email must match the authenticated identity',
+    });
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const user = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${phone.e164}, 0))::text`;
+          const business = await tx.business.findUnique({
+            where: { id: businessId },
+            select: { isActive: true },
+          });
+          if (!business?.isActive) throw unavailable();
+          const auth = await tx.authProfile.findUnique({
+            where: {
+              provider_providerId: {
+                provider: AuthProvider.Supabase,
+                providerId: identityId,
+              },
+            },
+            include: { user: { include: { phoneNumber: true } } },
+          });
+          const existing = auth?.user;
+          if (existing) {
+            assertAvailableUser(existing, businessId);
+            if (existing.customerProfileId) {
+              const profile = await tx.customerProfile.findFirst({
+                where: {
+                  id: existing.customerProfileId,
+                  businessId,
+                  isActive: true,
+                  isDeleted: false,
+                },
+              });
+              if (!profile) throw unavailable();
+              return existing;
+            }
+          }
+          const matches = await tx.$queryRaw<{ id: number }[]>(
+            customerPhoneMatchesSql(phone, businessId),
+          );
+          if (matches.length > 1) throw unavailable();
+          let profile = matches.length
+            ? await tx.customerProfile.findFirst({
+                where: { id: matches[0].id, businessId },
+                include: { user: true },
+              })
+            : null;
+          if (
+            matches.length &&
+            (!profile || profile.isDeleted || !profile.isActive)
+          )
+            throw unavailable();
+          if (profile?.user) throw linked();
+          if (
+            !existing &&
+            (await tx.user.findFirst({
+              where: { email: { equals: email, mode: 'insensitive' } },
+              select: { id: true },
+            }))
+          )
+            throw linked();
+          const phoneData = {
+            countryCode: phone.countryCode,
+            number: phone.number,
+          };
+          const contact = await tx.phone.upsert({
+            where: { countryCode_number: phoneData },
+            create: phoneData,
+            update: {},
+          });
+          if (!profile) {
+            const createdProfile = await tx.customerProfile.create({
+              data: {
+                businessId,
+                phoneId: contact.id,
+                firstName: dto.firstName?.trim() || existing?.firstName || null,
+                lastName: dto.lastName?.trim() || existing?.lastName || null,
+              },
+            });
+            profile = { ...createdProfile, user: null };
+          }
+          if (existing) {
+            const changed = await tx.user.updateMany({
+              where: {
+                id: existing.id,
+                businessId,
+                customerProfileId: null,
+                isDeleted: false,
+                isBlocked: false,
+                isAdmin: false,
+                isSuperAdmin: false,
+                type: UserType.Customer,
+              },
+              data: { customerProfileId: profile.id },
+            });
+            if (changed.count !== 1) throw unavailable();
+            return { ...existing, customerProfileId: profile.id };
+          }
+          const account = await tx.user.create({
+            data: {
+              email,
+              firstName: dto.firstName?.trim() || profile.firstName || null,
+              lastName: dto.lastName?.trim() || profile.lastName || null,
+              phoneId: contact.id,
+              type: UserType.Customer,
+              businessId,
+              customerProfileId: profile.id,
+            },
+            include: { phoneNumber: true },
+          });
+          await tx.authProfile.create({
+            data: {
+              userId: account.id,
+              provider: AuthProvider.Supabase,
+              providerId: identityId,
+              email,
+              phone: phone.e164,
+              lastSignIn: new Date(),
+            },
+          });
+          return account;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+      return { user: new UserDto(user) };
+    } catch (error) {
+      if (['P2002', 'P2034'].includes(error?.code)) {
+        if (attempt < 2) continue;
+        throw unavailable();
+      }
+      throw error;
+    }
+  }
+  throw unavailable();
+}

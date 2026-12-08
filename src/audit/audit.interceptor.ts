@@ -250,7 +250,14 @@ export class AuditInterceptor implements NestInterceptor {
     const sanitized = { ...body };
 
     // Remove sensitive fields
-    const sensitiveFields = ['password', 'token', 'apiKey', 'secret'];
+    const sensitiveFields = [
+      'password',
+      'temporaryPassword',
+      'token',
+      'refreshToken',
+      'apiKey',
+      'secret',
+    ];
     sensitiveFields.forEach((field) => {
       if (sanitized[field]) {
         sanitized[field] = '[REDACTED]';
