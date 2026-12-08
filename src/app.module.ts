@@ -1,3 +1,4 @@
+import { ReportsModule } from './reports/reports.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Logger, Module } from '@nestjs/common';
@@ -74,6 +75,7 @@ import { TariffGroupsModule } from './tariff-groups/tariff-groups.module';
 @Module({
   imports: [
     DashboardModule,
+    ReportsModule,
     ConfigModule.forRoot({
       isGlobal: true, // Makes ConfigService available everywhere
     }),

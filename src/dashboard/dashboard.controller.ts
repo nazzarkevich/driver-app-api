@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   Controller,
-  ForbiddenException,
   Get,
   Param,
   ParseIntPipe,
@@ -12,29 +11,17 @@ import {
   CurrentUser,
   UserRequestType,
 } from 'src/users/decorators/current-user.decorator';
-import { resolveBusinessScope } from 'src/common/business-scope';
+import {
+  dashboardBusiness,
+  dashboardInteger,
+} from 'src/common/management-scope';
 import { DashboardReportingService } from './dashboard-reporting.service';
 import { DashboardService } from './dashboard.service';
 
-export function dashboardBusiness(user: UserRequestType, businessId?: string) {
-  if (!(user.isAdmin || user.isSuperAdmin || user.type === 'Manager'))
-    throw new ForbiddenException('Management access required');
-  return resolveBusinessScope(user, businessId);
-}
-export function dashboardInteger(
-  value: string | undefined,
-  fallback: number,
-  max: number,
-) {
-  if (value === undefined) return fallback;
-  if (
-    !/^[1-9]\d*$/.test(value) ||
-    !Number.isSafeInteger(Number(value)) ||
-    Number(value) > max
-  )
-    throw new BadRequestException('Invalid pagination');
-  return Number(value);
-}
+export {
+  dashboardBusiness,
+  dashboardInteger,
+} from 'src/common/management-scope';
 @ApiTags('Management dashboard')
 @Controller('dashboard/management')
 export class DashboardController {
