@@ -32,6 +32,9 @@ type CompactJourney = {
   }[];
 };
 const ACTIVE_JOURNEYS_PAGE_SIZE = 3;
+// Bounded reporting budgets for transient database/pool latency.
+const REPORT_TRANSACTION_TIMEOUT_MS = 30_000;
+const REPORT_TRANSACTION_MAX_WAIT_MS = 5_000;
 const money = (value: unknown) =>
   new Prisma.Decimal(String(value ?? 0)).toFixed(2);
 const utc = (date: Date) =>
@@ -78,14 +81,22 @@ export class DashboardReportingService extends BaseTenantService {
           },
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: REPORT_TRANSACTION_MAX_WAIT_MS,
+        timeout: REPORT_TRANSACTION_TIMEOUT_MS,
+      },
     );
   }
   async currentJourneys(businessId: number, page: number) {
     await this.validateBusinessAccess(businessId);
     return this.prismaService.$transaction(
       (tx) => this.readCurrentJourneys(tx, businessId, page),
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: REPORT_TRANSACTION_MAX_WAIT_MS,
+        timeout: REPORT_TRANSACTION_TIMEOUT_MS,
+      },
     );
   }
   private async readCurrentJourneys(
@@ -312,7 +323,11 @@ export class DashboardReportingService extends BaseTenantService {
             directions.reduce((sum, row) => sum + row.count, 0),
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: REPORT_TRANSACTION_MAX_WAIT_MS,
+        timeout: REPORT_TRANSACTION_TIMEOUT_MS,
+      },
     );
   }
   private balances(tx: Prisma.TransactionClient, businessId: number) {

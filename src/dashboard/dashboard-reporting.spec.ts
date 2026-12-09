@@ -48,6 +48,25 @@ function setup() {
   return { service: new DashboardReportingService(prisma as any), tx, prisma };
 }
 describe('compact management reporting', () => {
+  it.each(['overview', 'currentJourneys', 'monthly'] as const)(
+    'bounds the %s snapshot while preserving database failures',
+    async (method) => {
+      const { service, prisma } = setup();
+      const failure = new Error('Database unavailable');
+      prisma.$transaction.mockRejectedValueOnce(failure);
+      const request =
+        method === 'monthly'
+          ? service.monthly(3, '2026-12', new Date('2026-12-08T12:00:00Z'))
+          : service[method](3, 1);
+      await expect(request).rejects.toBe(failure);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        maxWait: 5_000,
+        timeout: 30_000,
+      });
+    },
+  );
   it('batches active journey receipts and bounds recent parcels by creation date', async () => {
     const { service, tx } = setup();
     tx.parcel.groupBy

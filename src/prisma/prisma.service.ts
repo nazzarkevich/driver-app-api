@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 import { createPaginatedClient } from './prisma-client';
+import { runtimeDatabaseUrl } from './database-url';
 
 @Injectable()
 export class PrismaService
@@ -17,7 +18,9 @@ export class PrismaService
   readonly paginated: ReturnType<typeof createPaginatedClient>;
 
   constructor(private readonly configService: ConfigService) {
-    const databaseUrl = configService.get<string>('DATABASE_URL');
+    const databaseUrl = runtimeDatabaseUrl(
+      configService.get<string>('DATABASE_URL'),
+    );
     const isPgBouncer = databaseUrl?.includes('pgbouncer=true');
 
     super({
@@ -49,7 +52,9 @@ export class PrismaService
   }
 
   async onModuleInit() {
-    const databaseUrl = this.configService.get<string>('DATABASE_URL');
+    const databaseUrl = runtimeDatabaseUrl(
+      this.configService.get<string>('DATABASE_URL'),
+    );
 
     this.logger.log(`DATABASE_URL is ${databaseUrl ? 'SET' : 'NOT SET'}`);
 
@@ -91,6 +96,8 @@ export class PrismaService
         'Prisma CPU-based default',
       poolTimeout:
         urlParams.searchParams.get('pool_timeout') || 'default (10s)',
+      socketTimeout:
+        urlParams.searchParams.get('socket_timeout') || 'unlimited',
       database: urlParams.pathname.replace('/', ''),
       host: urlParams.hostname,
       port: urlParams.port,

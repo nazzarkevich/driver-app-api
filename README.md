@@ -95,6 +95,12 @@ DATABASE_URL. Budget connections across all replicas, local development servers,
 migrations, Auth, and other database users; do not increase the pool merely to
 hide slow queries. DIRECT_URL remains separate for migrations.
 
+The API runtime adds `socket_timeout=30` (seconds) when DATABASE_URL does not
+specify it, so ordinary database queries have a finite wait budget. An explicit
+socket_timeout is preserved, including zero to disable it. Startup pool logs
+include the effective socket timeout without printing connection credentials.
+This does not change the migration connection or retry business writes.
+
 A closed connection can result from a database/pooler restart, network loss, or
 resource pressure. The email worker retries on its next poll; do not reset outbox
 jobs or retry arbitrary business writes, whose commit outcome may be ambiguous.
