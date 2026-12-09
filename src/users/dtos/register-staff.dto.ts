@@ -1,4 +1,14 @@
-import { IsIn, IsNotEmpty, IsString, Matches } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsString,
+  Matches,
+  IsOptional,
+  MaxLength,
+  MinLength,
+  IsInt,
+  Min,
+} from 'class-validator';
 import { UserType } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { CreateUserDto } from './create-user.dto';
@@ -10,9 +20,47 @@ export class RegisterStaffDto extends PickType(CreateUserDto, [
   'firstName',
   'lastName',
 ] as const) {
-  @ApiProperty({ enum: [UserType.InternationalDriver, UserType.ParcelCourier] })
-  @IsIn([UserType.InternationalDriver, UserType.ParcelCourier])
-  type: UserType;
+  @ApiProperty({
+    required: false,
+    default: UserType.Customer,
+    enum: [
+      UserType.InternationalDriver,
+      UserType.ParcelCourier,
+      UserType.Manager,
+      UserType.Customer,
+    ],
+  })
+  @IsOptional()
+  @IsIn([
+    UserType.InternationalDriver,
+    UserType.ParcelCourier,
+    UserType.Manager,
+    UserType.Customer,
+  ])
+  type: UserType = UserType.Customer;
+
+  @IsOptional()
+  @IsIn(['admin', 'tablet'])
+  app?: 'admin' | 'tablet';
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(2)
+  @MaxLength(50)
+  firstName: string;
+
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(2)
+  @MaxLength(50)
+  lastName: string;
+
+  @MinLength(8)
+  @MaxLength(128)
+  @Matches(/[A-Z]/)
+  @Matches(/\d/)
+  @Matches(/[!@#$%^&*(),.?":{}|<>]/)
+  password: string;
 
   @ApiProperty({ example: '+380', required: true })
   @IsString()
@@ -32,7 +80,24 @@ export class RegisterStaffDto extends PickType(CreateUserDto, [
 }
 
 export class ApproveStaffDto {
-  @ApiProperty({ enum: [UserType.InternationalDriver, UserType.ParcelCourier] })
-  @IsIn([UserType.InternationalDriver, UserType.ParcelCourier])
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  customerProfileId?: number;
+
+  @ApiProperty({
+    enum: [
+      UserType.InternationalDriver,
+      UserType.ParcelCourier,
+      UserType.Manager,
+      UserType.Customer,
+    ],
+  })
+  @IsIn([
+    UserType.InternationalDriver,
+    UserType.ParcelCourier,
+    UserType.Manager,
+    UserType.Customer,
+  ])
   type: UserType;
 }

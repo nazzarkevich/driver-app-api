@@ -1,3 +1,4 @@
+import { RegistrationRateLimitGuard } from './registration-rate-limit.guard';
 import { UserAvatarService } from './user-avatar.service';
 import { AccountDetailsUpdater } from './account-details-updater';
 import { Module } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { SupabaseModule } from 'src/supabase/supabase.module';
     PrismaService,
     AccountDetailsUpdater,
     UserAvatarService,
+    RegistrationRateLimitGuard,
   ],
   exports: [UsersService],
 })

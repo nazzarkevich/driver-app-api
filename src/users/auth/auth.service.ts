@@ -5,10 +5,11 @@ import {
   UnauthorizedException,
   ConflictException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { AuthProvider, UserType, StaffApprovalStatus } from '@prisma/client';
 import { RegisterStaffDto } from '../dtos/register-staff.dto';
-import { assertAccountAccess } from '../staff-access';
+import { assertAccountAccess, STAFF_APPLICATION_TYPES } from '../staff-access';
 
 import { SignInDto } from '../dtos/sign-in.dto';
 import { CreateUserDto } from '../dtos/create-user.dto';
@@ -318,6 +319,10 @@ export class AuthService {
   }
 
   async registerStaff(dto: RegisterStaffDto) {
+    const type =
+      dto.app === 'admin' ? UserType.Customer : (dto.type ?? UserType.Customer);
+    if (!STAFF_APPLICATION_TYPES.includes(type))
+      throw new BadRequestException('Invalid staff role');
     if (dto.firstName.trim().length < 2 || dto.lastName.trim().length < 2) {
       throw new BadRequestException(
         'Вкажіть ім’я та прізвище (мінімум 2 символи)',
@@ -326,9 +331,10 @@ export class AuthService {
     const businessId = await this.businessesService.getDefaultBusinessId();
     const email = dto.email.trim().toLowerCase();
     if (await this.prismaService.user.findFirst({ where: { email } })) {
-      throw new ConflictException(
-        'Акаунт із цією поштою вже існує. Увійдіть або зверніться до адміністратора.',
-      );
+      throw new ConflictException({
+        code: 'STAFF_EMAIL_EXISTS',
+        message: 'Account already exists',
+      });
     }
     const number = dto.phoneNumber;
     if (
@@ -347,20 +353,30 @@ export class AuthService {
     ) {
       throw new BadRequestException('Введіть коректний номер телефону');
     }
-    const { data, error } = await this.supabaseService
-      .createAuthClient()
-      .auth.signUp({
+    const { data, error } =
+      await this.supabaseService.client.auth.admin.createUser({
         email,
         password: dto.password,
-        options: {
-          data: {
-            firstName: dto.firstName.trim(),
-            lastName: dto.lastName.trim(),
-          },
+        email_confirm: true,
+        user_metadata: {
+          firstName: dto.firstName.trim(),
+          lastName: dto.lastName.trim(),
         },
       });
-    // Supabase may obscure an existing confirmed account as an empty identity list.
-    if (error || !data.user || data.user.identities?.length === 0) {
+    if (error?.status === 429)
+      throw new HttpException(
+        {
+          code: 'STAFF_SIGNUP_RATE_LIMITED',
+          message: 'Too many signup attempts',
+        },
+        429,
+      );
+    if (error?.code === 'email_exists' || error?.code === 'user_already_exists')
+      throw new ConflictException({
+        code: 'STAFF_EMAIL_EXISTS',
+        message: 'Account already exists',
+      });
+    if (error || !data.user) {
       throw new BadRequestException(
         'Не вдалося зареєструвати акаунт. Перевірте пошту або зверніться до адміністратора.',
       );
@@ -381,8 +397,10 @@ export class AuthService {
             lastName: dto.lastName.trim(),
             businessId,
             phoneId: phone.id,
-            type: dto.type,
+            type,
             staffApprovalStatus: StaffApprovalStatus.Pending,
+            isAdmin: false,
+            isSuperAdmin: false,
           },
         });
         await tx.authProfile.create({
@@ -409,7 +427,7 @@ export class AuthService {
           .catch(() => undefined);
       throw creationError;
     }
-    // Never issue an application session or auto-confirm the email for pending staff.
+    // The identity is confirmed without email; persisted Pending status still gates every app.
     return {
       staffApprovalStatus: StaffApprovalStatus.Pending,
       message: 'Заявку надіслано',
@@ -431,7 +449,31 @@ export class AuthService {
     });
 
     if (error || !session) {
-      throw new UnauthorizedException(error, 'Invalid credentials');
+      if (error?.code === 'email_not_confirmed') {
+        const applicant = await this.prismaService.user.findFirst({
+          where: { email: email.trim().toLowerCase(), isDeleted: false },
+          select: { staffApprovalStatus: true, isBlocked: true },
+        });
+        if (applicant?.isBlocked)
+          throw new UnauthorizedException({
+            code: 'ACCOUNT_UNAVAILABLE',
+            message: 'Account is unavailable',
+          });
+        if (applicant?.staffApprovalStatus === StaffApprovalStatus.Pending)
+          throw new ForbiddenException({
+            code: 'STAFF_APPROVAL_PENDING',
+            message: 'Account awaits administrator approval',
+          });
+      }
+      if (error?.code === 'email_not_confirmed')
+        throw new UnauthorizedException({
+          code: 'EMAIL_NOT_CONFIRMED',
+          message: 'Verify your email before signing in',
+        });
+      throw new UnauthorizedException({
+        code: 'INVALID_CREDENTIALS',
+        message: 'Invalid credentials',
+      });
     }
 
     this.authProfilesService

@@ -136,26 +136,33 @@ export class UsersController {
   }
 
   @Get('pending-staff')
-  @Permissions(Permission.USER_ROLE_UPDATE)
+  @Permissions(Permission.USER_APPROVE)
   pendingStaff(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('search') search: string,
     @CurrentUser() actor: UserRequestType,
     @Query('type') type?: string,
     @Query('businessId') businessId?: string,
+    @Query('isBlocked') isBlocked?: string,
   ) {
-    if (type !== undefined && type !== 'driver' && type !== 'courier')
+    if (isBlocked !== undefined && !['true', 'false'].includes(isBlocked))
+      throw new BadRequestException('Invalid blocked status');
+    if (
+      type !== undefined &&
+      !['driver', 'courier', 'manager', 'customer'].includes(type)
+    )
       throw new BadRequestException('Invalid carrier type');
     return this.usersService.pendingStaff(
       Math.max(1, page),
       search,
       { ...actor, businessId: resolveBusinessScope(actor, businessId) },
-      type as 'driver' | 'courier' | undefined,
+      type as 'driver' | 'courier' | 'manager' | 'customer' | undefined,
+      isBlocked === undefined ? undefined : isBlocked === 'true',
     );
   }
 
   @Post(':id/approve-staff')
-  @Permissions(Permission.USER_ROLE_UPDATE)
+  @Permissions(Permission.USER_APPROVE)
   approveStaff(
     @Param('id', ParseIntPipe) id: number,
     @Body() body: ApproveStaffDto,
@@ -164,7 +171,12 @@ export class UsersController {
   ) {
     if (resolveBusinessScope(actor, businessId) !== actor.businessId)
       throw new ForbiddenException('Manage staff in your own business');
-    return this.usersService.approveStaff(id, body.type, actor);
+    return this.usersService.approveStaff(
+      id,
+      body.type,
+      actor,
+      body.customerProfileId,
+    );
   }
 
   @Get('/:id')

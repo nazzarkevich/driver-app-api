@@ -6,6 +6,19 @@ export const STAFF_TYPES: UserType[] = [
   UserType.ParcelCourier,
 ];
 
+// Approval roles are broader than operational carrier roles.
+export const STAFF_APPLICATION_TYPES: UserType[] = [
+  UserType.Customer,
+  ...STAFF_TYPES,
+  UserType.Manager,
+];
+export function canApproveStaff(user: {
+  isAdmin?: boolean;
+  isSuperAdmin?: boolean;
+}) {
+  return !!(user.isAdmin || user.isSuperAdmin);
+}
+
 export function canManageStaff(user: {
   type: UserType;
   isAdmin?: boolean;
@@ -25,7 +38,10 @@ export function assertAccountAccess(user: {
   courierProfile?: { id: number; isDeleted: boolean } | null;
 }) {
   if (user.isDeleted || user.isBlocked || user.business?.isActive === false) {
-    throw new UnauthorizedException('Account is unavailable');
+    throw new UnauthorizedException({
+      code: 'ACCOUNT_UNAVAILABLE',
+      message: 'Account is unavailable',
+    });
   }
   if (user.staffApprovalStatus === StaffApprovalStatus.Pending) {
     throw new ForbiddenException({

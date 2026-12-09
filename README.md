@@ -61,3 +61,30 @@ Set `CORS_ALLOWED_ORIGINS` to an explicit comma-separated list, for example
 Restart the API after changing it. Unlisted origins receive no CORS permission;
 non-browser clients continue to use bearer authentication normally. Browser
 cookies are not used. No browser origins are enabled by default.
+
+## Web registration and admin approval
+
+`POST /auth/signup/staff` creates an email-confirmed Supabase identity using the
+server-only Admin API and a Pending application in the default business. It sends
+no verification email and returns no session. Web registrations (`app: "admin"`)
+always start as Customer; administrators choose the final Customer/Driver/Courier/
+Manager role. Pending accounts remain blocked by every application auth path.
+
+`STAFF_WEB_CONFIRMATION_URL` is no longer used and can be removed. No global
+Supabase email setting or database migration is required. The separate verified
+customer-portal registration endpoint retains its verification requirements.
+
+Approval confirms older unverified applicants before committing approval. If
+identity confirmation fails, the application stays pending. Ordinary managers
+cannot list or approve applications; older tablet clients receive 403 for those
+calls. Approval writes remain limited to the actor's own business. Tablet source
+files are unchanged.
+
+Customer approval may receive `customerProfileId` for explicit linking to an
+active unlinked profile in the same business. Without a selection, a new profile
+is created only when no normalized-phone match exists. Existing matches require
+administrator selection; contacts and parcel history are not overwritten.
+Customer accounts retain portal-only permissions.
+
+Public registration is limited to ten attempts per IP per fifteen minutes per API
+process. HTTP 429 includes Retry-After. The Supabase service key stays server-side.

@@ -53,6 +53,29 @@ describe('blocked accounts across authentication paths', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => jest.restoreAllMocks());
+  it('shows admin approval status for older applicants with unconfirmed email', async () => {
+    supabase.createAuthClient().auth.signInWithPassword.mockResolvedValue({
+      data: { session: null },
+      error: { code: 'email_not_confirmed' },
+    });
+    prisma.user = {
+      findFirst: jest.fn().mockResolvedValue({
+        staffApprovalStatus: 'Pending',
+        isBlocked: false,
+      }),
+    };
+    await expect(
+      auth.signIn({
+        email: 'pending@example.com',
+        password: 'Password1!',
+        app: AppName.ADMIN,
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      response: expect.objectContaining({ code: 'STAFF_APPROVAL_PENDING' }),
+    });
+  });
+
   it('denies password login even if Supabase returns a valid session', async () => {
     await expect(
       auth.signIn({

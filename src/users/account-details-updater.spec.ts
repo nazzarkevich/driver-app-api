@@ -6,14 +6,12 @@ describe('shared account details updater', () => {
   beforeEach(() => {
     prisma = {
       user: {
-        findFirst: jest
-          .fn()
-          .mockResolvedValue({
-            id: 21,
-            businessId: 3,
-            email: 'old@example.com',
-            phoneNumber: { countryCode: '+44', number: '7700900000' },
-          }),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 21,
+          businessId: 3,
+          email: 'old@example.com',
+          phoneNumber: { countryCode: '+44', number: '7700900000' },
+        }),
         update: jest.fn(),
       },
       phone: { upsert: jest.fn().mockResolvedValue({ id: 5 }) },
@@ -26,13 +24,11 @@ describe('shared account details updater', () => {
     };
     prisma.$transaction = jest.fn(async (fn) => fn(prisma));
     auth = {
-      getUserById: jest
-        .fn()
-        .mockResolvedValue({
-          data: {
-            user: { email: 'old@example.com', email_confirmed_at: null },
-          },
-        }),
+      getUserById: jest.fn().mockResolvedValue({
+        data: {
+          user: { email: 'old@example.com', email_confirmed_at: null },
+        },
+      }),
       updateUserById: jest.fn().mockResolvedValue({ error: null }),
     };
     service = new AccountDetailsUpdater(prisma, {
@@ -92,5 +88,30 @@ describe('shared account details updater', () => {
       email: 'old@example.com',
       email_confirm: false,
     });
+  });
+  it('confirms an older applicant without requesting an email', async () => {
+    await service.confirmEmailForApproval({ id: 21, email: 'old@example.com' });
+    expect(auth.updateUserById).toHaveBeenCalledWith('identity', {
+      email_confirm: true,
+    });
+  });
+  it('skips identities already confirmed and rejects mismatched identities', async () => {
+    auth.getUserById.mockResolvedValue({
+      data: {
+        user: { email: 'old@example.com', email_confirmed_at: '2026-12-09' },
+      },
+    });
+    await service.confirmEmailForApproval({ id: 21, email: 'old@example.com' });
+    expect(auth.updateUserById).not.toHaveBeenCalled();
+    await expect(
+      service.confirmEmailForApproval({ id: 21, email: 'another@example.com' }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(auth.updateUserById).not.toHaveBeenCalled();
+  });
+  it('does not continue approval when Supabase confirmation fails', async () => {
+    auth.updateUserById.mockResolvedValue({ error: { message: 'offline' } });
+    await expect(
+      service.confirmEmailForApproval({ id: 21, email: 'old@example.com' }),
+    ).rejects.toMatchObject({ status: 503 });
   });
 });

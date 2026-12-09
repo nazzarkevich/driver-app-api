@@ -1,3 +1,4 @@
+import { RegistrationRateLimitGuard } from '../registration-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -59,6 +60,7 @@ export class AuthController {
 
   @Public()
   @Post('/signup/staff')
+  @UseGuards(RegistrationRateLimitGuard)
   registerStaff(@Body() body: RegisterStaffDto) {
     return this.authService.registerStaff(body);
   }

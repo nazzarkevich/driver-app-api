@@ -1,3 +1,4 @@
+import { prepareApprovedCustomer } from './approve-customer-profile';
 import { UserAvatarService } from './user-avatar.service';
 import { AccountDetailsUpdater } from './account-details-updater';
 import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
@@ -20,7 +21,12 @@ import {
   UserType,
   StaffApprovalStatus,
 } from '@prisma/client';
-import { canManageStaff, STAFF_TYPES } from './staff-access';
+import {
+  canManageStaff,
+  canApproveStaff,
+  STAFF_APPLICATION_TYPES,
+  STAFF_TYPES,
+} from './staff-access';
 import { AuditService } from '../audit/audit.service';
 import { UserRequestType } from './decorators/current-user.decorator';
 
@@ -454,19 +460,25 @@ export class UsersService {
     page: number,
     search: string | undefined,
     actor: UserRequestType,
-    type?: 'driver' | 'courier',
+    type?: 'driver' | 'courier' | 'manager' | 'customer',
+    isBlocked?: boolean,
   ): Promise<Pagination<UserDto>> {
-    if (!canManageStaff(actor))
-      throw new ForbiddenException('Only managers and admins can review staff');
+    if (!canApproveStaff(actor))
+      throw new ForbiddenException('Only administrators can review staff');
     const where: Prisma.UserWhereInput = {
       businessId: actor.businessId,
       isDeleted: false,
       staffApprovalStatus: StaffApprovalStatus.Pending,
+      isBlocked,
       type: type
         ? type === 'driver'
           ? UserType.InternationalDriver
-          : UserType.ParcelCourier
-        : { in: STAFF_TYPES },
+          : type === 'courier'
+            ? UserType.ParcelCourier
+            : type === 'manager'
+              ? UserType.Manager
+              : UserType.Customer
+        : { in: STAFF_APPLICATION_TYPES },
       ...(search?.trim()
         ? {
             OR: [
@@ -505,10 +517,45 @@ export class UsersService {
     };
   }
 
-  async approveStaff(id: number, type: UserType, actor: UserRequestType) {
-    if (!STAFF_TYPES.includes(type))
-      throw new BadRequestException('Choose driver or courier');
-    return this.changeStaffAccess(id, type, actor, true);
+  async approveStaff(
+    id: number,
+    type: UserType,
+    actor: UserRequestType,
+    customerProfileId?: number,
+  ) {
+    if (!STAFF_APPLICATION_TYPES.includes(type))
+      throw new BadRequestException(
+        'Choose customer, driver, courier or manager',
+      );
+    if (customerProfileId !== undefined && type !== UserType.Customer)
+      throw new BadRequestException(
+        'Customer profile can only be linked when approving a customer',
+      );
+    if (!canApproveStaff(actor))
+      throw new ForbiddenException(
+        'Account approval requires an administrator',
+      );
+    if (id === actor.id)
+      throw new ForbiddenException('You cannot approve your own account');
+    const target = await this.prismaService.user.findFirst({
+      where: { id, businessId: actor.businessId, isDeleted: false },
+    });
+    if (!target) throw new NotFoundException('Account not found');
+    if (target.isBlocked)
+      throw new ConflictException({
+        code: 'STAFF_ACCOUNT_BLOCKED',
+        message: 'Unblock this account before approving it',
+      });
+    if (
+      target.isAdmin ||
+      target.isSuperAdmin ||
+      !STAFF_APPLICATION_TYPES.includes(target.type) ||
+      (target.staffApprovalStatus !== StaffApprovalStatus.Pending &&
+        target.type !== type)
+    )
+      throw new ConflictException('Account cannot be approved with this role');
+    await this.accountUpdater.confirmEmailForApproval(target);
+    return this.changeStaffAccess(id, type, actor, true, customerProfileId);
   }
 
   private async changeStaffAccess(
@@ -516,12 +563,15 @@ export class UsersService {
     type: UserType,
     actor: UserRequestType,
     approving: boolean,
+    customerProfileId?: number,
   ): Promise<UserDto> {
-    if (!canManageStaff(actor))
-      throw new ForbiddenException('Only managers and admins can manage staff');
+    if (approving ? !canApproveStaff(actor) : !canManageStaff(actor))
+      throw new ForbiddenException(
+        'Account approval requires an administrator',
+      );
     if (id === actor.id)
       throw new ForbiddenException('You cannot change your own role');
-    if (!actor.isSuperAdmin && !STAFF_TYPES.includes(type)) {
+    if (!approving && !actor.isSuperAdmin && !STAFF_TYPES.includes(type)) {
       throw new ForbiddenException(
         'Staff management can only assign driver or courier roles',
       );
@@ -531,14 +581,22 @@ export class UsersService {
         async (tx) => {
           const target = await tx.user.findFirst({
             where: { id, businessId: actor.businessId, isDeleted: false },
-            include: { driverProfile: true, courierProfile: true },
+            include: {
+              driverProfile: true,
+              courierProfile: true,
+              phoneNumber: true,
+            },
           });
           if (!target) throw new NotFoundException('Account not found');
+          if (approving && (target.isAdmin || target.isSuperAdmin))
+            throw new ForbiddenException(
+              'Privileged accounts cannot be approved here',
+            );
           if (
             !actor.isSuperAdmin &&
             (target.isAdmin ||
               target.isSuperAdmin ||
-              target.type === UserType.Manager ||
+              (target.type === UserType.Manager && !approving) ||
               target.type === UserType.Moderator)
           ) {
             throw new ForbiddenException(
@@ -557,18 +615,28 @@ export class UsersService {
             throw new ConflictException('Approve this account first');
           if (
             approving &&
-            (!STAFF_TYPES.includes(target.type) ||
+            (!STAFF_APPLICATION_TYPES.includes(target.type) ||
               (!pending && target.type !== type))
           ) {
             throw new ConflictException(
               'The account was already updated. Refresh and use Change type.',
             );
           }
+          const approvedCustomerProfileId =
+            approving && type === UserType.Customer
+              ? await prepareApprovedCustomer(
+                  tx,
+                  target,
+                  actor.businessId,
+                  customerProfileId,
+                )
+              : undefined;
           if (
             [UserType.Customer, UserType.Member, UserType.Subscriber].includes(
               type as any,
             ) &&
-            !target.customerProfileId
+            !target.customerProfileId &&
+            !approvedCustomerProfileId
           ) {
             throw new BadRequestException(
               'A customer role requires a linked customer profile',
@@ -667,6 +735,9 @@ export class UsersService {
             data: {
               type,
               staffApprovalStatus: StaffApprovalStatus.Approved,
+              ...(approvedCustomerProfileId
+                ? { customerProfileId: approvedCustomerProfileId }
+                : {}),
               ...(pending ? { staffApprovedAt: new Date() } : {}),
             },
             include: {
@@ -687,6 +758,9 @@ export class UsersService {
                 : 'Changed staff role or repaired profile',
               metadata: {
                 previousType: target.type,
+                ...(approvedCustomerProfileId
+                  ? { customerProfileId: approvedCustomerProfileId }
+                  : {}),
                 type,
                 previousStatus: target.staffApprovalStatus,
                 staffApprovalStatus: updated.staffApprovalStatus,
@@ -698,6 +772,17 @@ export class UsersService {
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
     } catch (error) {
+      if (
+        approving &&
+        type === UserType.Customer &&
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException({
+          code: 'CUSTOMER_PROFILE_UNAVAILABLE',
+          message: 'Customer profile changed or is already linked',
+        });
+      }
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2034'

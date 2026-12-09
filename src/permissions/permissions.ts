@@ -79,6 +79,7 @@ export enum Permission {
   USER_BLOCK = 'user:block',
   USER_DETAILS_UPDATE = 'user:details:update',
   USER_ROLE_UPDATE = 'user:role:update',
+  USER_APPROVE = 'user:approve',
   USER_DELETE = 'user:delete',
 
   AUDIT_READ = 'audit:read',
@@ -349,6 +350,7 @@ export function getAllowedAppsForUser(user: {
 }
 
 export const ADMIN_EXTRA_PERMISSIONS: Permission[] = [
+  Permission.USER_APPROVE,
   Permission.TARIFF_READ,
   Permission.TARIFF_GROUP_READ,
   Permission.TARIFF_CREATE,

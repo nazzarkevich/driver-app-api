@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { SupabaseService } from 'src/supabase/supabase.service';
@@ -26,6 +27,42 @@ export class AccountDetailsUpdater {
     private readonly prisma: PrismaService,
     private readonly supabase: SupabaseService,
   ) {}
+
+  // Confirm older applicants before persisting approval. No email is sent, and a
+  // later transaction failure leaves the account Pending and inaccessible.
+  async confirmEmailForApproval(user: { id: number; email: string }) {
+    const auth = await this.prisma.authProfile.findFirst({
+      where: { userId: user.id, provider: 'Supabase' },
+    });
+    if (!auth)
+      throw new ConflictException({
+        code: 'STAFF_AUTH_MISSING',
+        message: 'Login identity is missing',
+      });
+    const result = await this.supabase.client.auth.admin.getUserById(
+      auth.providerId,
+    );
+    const identity = result.data?.user;
+    if (
+      result.error ||
+      !identity ||
+      identity.email?.trim().toLowerCase() !== user.email.trim().toLowerCase()
+    )
+      throw new ConflictException({
+        code: 'STAFF_AUTH_MISSING',
+        message: 'Login identity does not match this account',
+      });
+    if (identity.email_confirmed_at) return;
+    const confirmed = await this.supabase.client.auth.admin.updateUserById(
+      auth.providerId,
+      { email_confirm: true },
+    );
+    if (confirmed.error)
+      throw new ServiceUnavailableException({
+        code: 'STAFF_AUTH_CONFIRM_FAILED',
+        message: 'Cannot confirm login identity',
+      });
+  }
 
   async update(userId: number, businessId: number, dto: AccountDetailsInput) {
     const user = await this.prisma.user.findFirst({
