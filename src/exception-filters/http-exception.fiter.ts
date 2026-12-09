@@ -19,6 +19,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const errorDetails = exception.getResponse();
 
     const requestUrl =
+      request.path.startsWith('/auth/password/') ||
       request.path.startsWith('/public/tracking') ||
       request.path.startsWith('/shipments')
         ? request.path

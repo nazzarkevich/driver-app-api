@@ -1,3 +1,5 @@
+import { PasswordRecoveryService } from './auth/password-recovery.service';
+import { PasswordRecoveryRateLimitGuard } from './auth/password-recovery-rate-limit.guard';
 import { EmailModule } from 'src/email/email.module';
 import { RegistrationRateLimitGuard } from './registration-rate-limit.guard';
 import { UserAvatarService } from './user-avatar.service';
@@ -19,6 +21,8 @@ import { SupabaseModule } from 'src/supabase/supabase.module';
     AccountDetailsUpdater,
     UserAvatarService,
     RegistrationRateLimitGuard,
+    PasswordRecoveryService,
+    PasswordRecoveryRateLimitGuard,
   ],
   exports: [UsersService],
 })

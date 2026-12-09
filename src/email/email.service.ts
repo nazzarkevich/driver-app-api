@@ -2,7 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { Resend } from 'resend';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 export const STAFF_EMAIL_TEMPLATES = {
   registration: 'staff-registration-pending',
@@ -78,6 +78,41 @@ export class EmailService implements OnModuleInit {
         },
       },
     });
+  }
+
+  async sendPasswordRecovery(email: string, tokenHash: string) {
+    if (!this.enabled) throw new Error('recovery_email_disabled');
+    const url = new URL('/reset-password', this.loginUrl);
+    url.hash = new URLSearchParams({ token_hash: tokenHash }).toString();
+    let timeout: ReturnType<typeof setTimeout>;
+    try {
+      const result = await Promise.race([
+        this.client.emails.send(
+          {
+            from: this.from,
+            to: email,
+            template: {
+              id: 'staff-password-reset',
+              variables: { RESET_URL: url.href },
+            },
+          },
+          {
+            idempotencyKey: `password-reset/${this.namespace}/${randomUUID()}`,
+          },
+        ),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error('recovery_email_timeout')),
+            10000,
+          );
+          timeout.unref();
+        }),
+      ]);
+      if (result.error || !result.data?.id)
+        throw new Error('recovery_email_failed');
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   send(payload: Prisma.JsonValue, eventKey: string) {

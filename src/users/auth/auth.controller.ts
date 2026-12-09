@@ -1,3 +1,7 @@
+import { HttpCode } from '@nestjs/common';
+import { PasswordRecoveryService } from './password-recovery.service';
+import { PasswordRecoveryRateLimitGuard } from './password-recovery-rate-limit.guard';
+import { ForgotPasswordDto, ResetPasswordDto } from './password-recovery.dto';
 import { RegistrationRateLimitGuard } from '../registration-rate-limit.guard';
 import {
   Body,
@@ -43,7 +47,24 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly usersService: UsersService,
+    private readonly passwordRecovery: PasswordRecoveryService,
   ) {}
+
+  @Public()
+  @Post('/password/forgot')
+  @HttpCode(200)
+  @UseGuards(PasswordRecoveryRateLimitGuard)
+  forgotPassword(@Body() body: ForgotPasswordDto) {
+    return this.passwordRecovery.requestReset(body);
+  }
+
+  @Public()
+  @Post('/password/reset')
+  @HttpCode(200)
+  @UseGuards(PasswordRecoveryRateLimitGuard)
+  resetPassword(@Body() body: ResetPasswordDto) {
+    return this.passwordRecovery.resetPassword(body);
+  }
 
   @ApiCreatedResponse({
     description: 'Create a user',

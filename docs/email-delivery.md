@@ -92,3 +92,25 @@ correct environment link, and absence of duplicates on repeated approval. Avoid
 real applicants when testing outages/retries. Unit tests cover payload snapshots,
 configuration, retry limits, timeout, duplicate approval, and legacy applicants;
 browser tests cover approval at mobile/tablet/desktop sizes and both themes.
+
+## Password recovery
+
+Password recovery uses the separate `staff-password-reset` Resend template with
+`RESET_URL`. Publish it independently with
+`node --env-file=.env scripts/sync-password-reset-template.mjs --publish`.
+It uses the same verified sender and ADMIN_PANEL_URL; keep domain click tracking
+disabled. Supabase owns one-time recovery token expiry and password changes.
+
+Public endpoints are `POST /auth/password/forgot` (`{ email }`) and
+`POST /auth/password/reset` (`{ tokenHash, password }`). Both return
+`{ success: true }` on success. Requests do not reveal account existence. The
+panel's `/forgot-password` and `/reset-password` routes implement the journey.
+
+Recovery emails are sent immediately with a ten-second timeout rather than
+queued in the staff outbox, avoiding stored recovery secrets and stale retries.
+Failures log sanitized diagnostics; users can request another link after a
+one-minute per-address cooldown. IP limits are ten requests per endpoint per
+fifteen minutes per API process. Deployments with multiple replicas must enforce
+shared limits at ingress. Password changes preserve account permissions and
+approval state and request global Supabase session revocation. Existing access
+JWTs can survive until expiry. No Prisma migration is needed.
