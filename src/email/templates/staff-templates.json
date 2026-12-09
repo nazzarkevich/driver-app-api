@@ -1,0 +1,25 @@
+[
+  {
+    "name": "Solovey UK — реєстрація очікує підтвердження",
+    "alias": "staff-registration-pending",
+    "subject": "Реєстрація в Solovey успішна",
+    "html": "<!doctype html><html lang=\"uk\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>@media(prefers-color-scheme:dark){body,.card{background-color:#111827!important;color:#f3f4f6!important}.muted{color:#d1d5db!important}}</style></head><body style=\"margin:0;background-color:#f3f4f6;color:#111827;font-family:Arial,sans-serif\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:32px 16px\"><table role=\"presentation\" class=\"card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;margin:0 auto;background-color:#ffffff;border-radius:12px\"><tr><td style=\"padding:32px\"><p style=\"font-size:24px;font-weight:700;margin:0 0 28px\">Solovey</p><h1 style=\"font-size:22px;line-height:1.3;margin:0 0 20px\">Реєстрація успішна</h1><p style=\"font-size:16px;line-height:1.6\">Вітаємо! Ваш акаунт успішно зареєстровано.</p><p style=\"font-size:16px;line-height:1.6\">Для доступу до панелі Solovey дочекайтеся підтвердження адміністратора. Ми повідомимо вас окремим листом, коли доступ буде відкрито.</p><p class=\"muted\" style=\"margin:28px 0 0;font-size:14px;line-height:1.5;color:#4b5563\">Команда Solovey UK</p></td></tr></table></td></tr></table></body></html>",
+    "text": "Вітаємо! Ваш акаунт успішно зареєстровано.\n\nДля доступу до панелі Solovey дочекайтеся підтвердження адміністратора. Ми повідомимо вас окремим листом, коли доступ буде відкрито.\n\nКоманда Solovey UK",
+    "variables": [],
+    "from": "Solovey UK <noreply@solovey.uk>"
+  },
+  {
+    "name": "Solovey UK — доступ до панелі відкрито",
+    "alias": "staff-registration-approved",
+    "subject": "Доступ до панелі Solovey відкрито",
+    "html": "<!doctype html><html lang=\"uk\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><style>@media(prefers-color-scheme:dark){body,.card{background-color:#111827!important;color:#f3f4f6!important}.muted{color:#d1d5db!important}}</style></head><body style=\"margin:0;background-color:#f3f4f6;color:#111827;font-family:Arial,sans-serif\"><table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td style=\"padding:32px 16px\"><table role=\"presentation\" class=\"card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;margin:0 auto;background-color:#ffffff;border-radius:12px\"><tr><td style=\"padding:32px\"><p style=\"font-size:24px;font-weight:700;margin:0 0 28px\">Solovey</p><h1 style=\"font-size:22px;line-height:1.3;margin:0 0 20px\">Ваш акаунт підтверджено</h1><p style=\"font-size:16px;line-height:1.6\">Адміністратор підтвердив ваш акаунт. Тепер ви можете увійти до панелі Solovey, використовуючи електронну пошту та пароль, указані під час реєстрації.</p><p style=\"margin:28px 0\"><a href=\"{{{LOGIN_URL}}}\" style=\"display:inline-block;background-color:#2563eb;color:#ffffff;padding:14px 22px;border-radius:8px;text-decoration:none;font-size:16px;font-weight:700\">Увійти до панелі</a></p><p class=\"muted\" style=\"font-size:14px;line-height:1.6;overflow-wrap:anywhere\">Або відкрийте посилання: <a href=\"{{{LOGIN_URL}}}\">{{{LOGIN_URL}}}</a></p><p class=\"muted\" style=\"margin:28px 0 0;font-size:14px;line-height:1.5;color:#4b5563\">Команда Solovey UK</p></td></tr></table></td></tr></table></body></html>",
+    "text": "Адміністратор підтвердив ваш акаунт. Тепер ви можете увійти до панелі Solovey, використовуючи електронну пошту та пароль, указані під час реєстрації.\n\nУвійти до панелі: {{{LOGIN_URL}}}\n\nКоманда Solovey UK",
+    "variables": [
+      {
+        "key": "LOGIN_URL",
+        "type": "string"
+      }
+    ],
+    "from": "Solovey UK <noreply@solovey.uk>"
+  }
+]

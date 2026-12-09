@@ -1,4 +1,5 @@
-import { prepareApprovedCustomer } from './approve-customer-profile';
+import { EmailService } from 'src/email/email.service';
+import { getAllowedAppsForUser, AppName } from 'src/permissions/permissions';
 import { UserAvatarService } from './user-avatar.service';
 import { AccountDetailsUpdater } from './account-details-updater';
 import { UpdateUserDetailsDto } from './dtos/update-user-details.dto';
@@ -37,6 +38,7 @@ export class UsersService {
     private readonly auditService: AuditService,
     private readonly accountUpdater: AccountDetailsUpdater,
     private readonly avatars: UserAvatarService,
+    private readonly emails: EmailService,
   ) {}
 
   async findOne(
@@ -478,7 +480,7 @@ export class UsersService {
             : type === 'manager'
               ? UserType.Manager
               : UserType.Customer
-        : { in: STAFF_APPLICATION_TYPES },
+        : { in: [...STAFF_APPLICATION_TYPES, UserType.Customer] },
       ...(search?.trim()
         ? {
             OR: [
@@ -524,12 +526,10 @@ export class UsersService {
     customerProfileId?: number,
   ) {
     if (!STAFF_APPLICATION_TYPES.includes(type))
+      throw new BadRequestException('Choose driver, courier or manager');
+    if (customerProfileId !== undefined)
       throw new BadRequestException(
-        'Choose customer, driver, courier or manager',
-      );
-    if (customerProfileId !== undefined && type !== UserType.Customer)
-      throw new BadRequestException(
-        'Customer profile can only be linked when approving a customer',
+        'Customer profile linking is not supported for staff approval',
       );
     if (!canApproveStaff(actor))
       throw new ForbiddenException(
@@ -549,13 +549,13 @@ export class UsersService {
     if (
       target.isAdmin ||
       target.isSuperAdmin ||
-      !STAFF_APPLICATION_TYPES.includes(target.type) ||
+      ![...STAFF_APPLICATION_TYPES, UserType.Customer].includes(target.type) ||
       (target.staffApprovalStatus !== StaffApprovalStatus.Pending &&
         target.type !== type)
     )
       throw new ConflictException('Account cannot be approved with this role');
     await this.accountUpdater.confirmEmailForApproval(target);
-    return this.changeStaffAccess(id, type, actor, true, customerProfileId);
+    return this.changeStaffAccess(id, type, actor, true);
   }
 
   private async changeStaffAccess(
@@ -563,7 +563,6 @@ export class UsersService {
     type: UserType,
     actor: UserRequestType,
     approving: boolean,
-    customerProfileId?: number,
   ): Promise<UserDto> {
     if (approving ? !canApproveStaff(actor) : !canManageStaff(actor))
       throw new ForbiddenException(
@@ -615,28 +614,20 @@ export class UsersService {
             throw new ConflictException('Approve this account first');
           if (
             approving &&
-            (!STAFF_APPLICATION_TYPES.includes(target.type) ||
+            (![...STAFF_APPLICATION_TYPES, UserType.Customer].includes(
+              target.type,
+            ) ||
               (!pending && target.type !== type))
           ) {
             throw new ConflictException(
               'The account was already updated. Refresh and use Change type.',
             );
           }
-          const approvedCustomerProfileId =
-            approving && type === UserType.Customer
-              ? await prepareApprovedCustomer(
-                  tx,
-                  target,
-                  actor.businessId,
-                  customerProfileId,
-                )
-              : undefined;
           if (
             [UserType.Customer, UserType.Member, UserType.Subscriber].includes(
               type as any,
             ) &&
-            !target.customerProfileId &&
-            !approvedCustomerProfileId
+            !target.customerProfileId
           ) {
             throw new BadRequestException(
               'A customer role requires a linked customer profile',
@@ -735,9 +726,6 @@ export class UsersService {
             data: {
               type,
               staffApprovalStatus: StaffApprovalStatus.Approved,
-              ...(approvedCustomerProfileId
-                ? { customerProfileId: approvedCustomerProfileId }
-                : {}),
               ...(pending ? { staffApprovedAt: new Date() } : {}),
             },
             include: {
@@ -758,31 +746,24 @@ export class UsersService {
                 : 'Changed staff role or repaired profile',
               metadata: {
                 previousType: target.type,
-                ...(approvedCustomerProfileId
-                  ? { customerProfileId: approvedCustomerProfileId }
-                  : {}),
                 type,
                 previousStatus: target.staffApprovalStatus,
                 staffApprovalStatus: updated.staffApprovalStatus,
               },
             },
           });
+          if (
+            approving &&
+            pending &&
+            getAllowedAppsForUser(updated).includes(AppName.ADMIN)
+          ) {
+            await this.emails.enqueueStaffEmail(tx, updated, 'approval');
+          }
           return new UserDto(updated);
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
     } catch (error) {
-      if (
-        approving &&
-        type === UserType.Customer &&
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new ConflictException({
-          code: 'CUSTOMER_PROFILE_UNAVAILABLE',
-          message: 'Customer profile changed or is already linked',
-        });
-      }
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2034'

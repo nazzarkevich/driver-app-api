@@ -4,7 +4,7 @@
 
 ## Logistics Project
 
-This project provides an API for managing logistics operations, including users, parcels, vehicles, journeys, drivers, and couriers. 
+This project provides an API for managing logistics operations, including users, parcels, vehicles, journeys, drivers, and couriers.
 
 ## Features
 
@@ -26,13 +26,14 @@ This project provides an API for managing logistics operations, including users,
 ## Installation
 
 - Packages
+
 ```bash
 $ yarn install
 ```
 
 - PostgreSQL should be installed
-  
 - Prisma (.env file should be added to the project)
+
 ```bash
 $ npx prisma generate
 $ npx prisma migrate dev
@@ -42,7 +43,7 @@ $ npx prisma db push
 ## Running the app
 
 ```bash
-# development watch mode 
+# development watch mode
 $ yarn start:dev
 
 # production mode
@@ -53,7 +54,6 @@ $ yarn run start:prod
 
 ![image](https://github.com/nazzarkevich/driver-app-api/assets/110843343/9e8cc89a-3dff-4a04-bb8d-74954144f096)
 
-
 ## Admin panel browser access
 
 Set `CORS_ALLOWED_ORIGINS` to an explicit comma-separated list, for example
@@ -62,29 +62,22 @@ Restart the API after changing it. Unlisted origins receive no CORS permission;
 non-browser clients continue to use bearer authentication normally. Browser
 cookies are not used. No browser origins are enabled by default.
 
-## Web registration and admin approval
+## Staff registration and admin approval
 
-`POST /auth/signup/staff` creates an email-confirmed Supabase identity using the
-server-only Admin API and a Pending application in the default business. It sends
-no verification email and returns no session. Web registrations (`app: "admin"`)
-always start as Customer; administrators choose the final Customer/Driver/Courier/
-Manager role. Pending accounts remain blocked by every application auth path.
+`POST /auth/signup/staff` creates a confirmed Supabase identity and a Pending
+application in the default business, without a session or verification email.
+Web applications always start as Driver. Omitted tablet roles default to Driver;
+explicit Driver/Courier/Manager roles are supported. Customer is no longer a
+valid signup or approval role. Existing Pending Customer applications remain
+reviewable and can be approved into a staff role without a data backfill.
 
-`STAFF_WEB_CONFIRMATION_URL` is no longer used and can be removed. No global
-Supabase email setting or database migration is required. The separate verified
-customer-portal registration endpoint retains its verification requirements.
+Administrators approve applications in their own business. Approval creates or
+restores the required operational profile and confirms older Supabase identities
+before committing. Pending users remain blocked across every authentication path;
+ordinary managers cannot approve. Customer portal onboarding remains separate.
 
-Approval confirms older unverified applicants before committing approval. If
-identity confirmation fails, the application stays pending. Ordinary managers
-cannot list or approve applications; older tablet clients receive 403 for those
-calls. Approval writes remain limited to the actor's own business. Tablet source
-files are unchanged.
-
-Customer approval may receive `customerProfileId` for explicit linking to an
-active unlinked profile in the same business. Without a selection, a new profile
-is created only when no normalized-phone match exists. Existing matches require
-administrator selection; contacts and parcel history are not overwritten.
-Customer accounts retain portal-only permissions.
-
-Public registration is limited to ten attempts per IP per fifteen minutes per API
-process. HTTP 429 includes Retry-After. The Supabase service key stays server-side.
+The reusable EmailModule queues one registration email and one initial approval
+email using Resend. See [email delivery](docs/email-delivery.md) for configuration,
+template publishing, migration, retry behavior, and operational review.
+`STAFF_WEB_CONFIRMATION_URL` is unused; no global Supabase Auth setting change is
+needed. Public signup retains its ten-attempts-per-IP-per-fifteen-minutes limit.

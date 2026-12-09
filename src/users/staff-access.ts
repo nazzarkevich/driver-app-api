@@ -8,7 +8,6 @@ export const STAFF_TYPES: UserType[] = [
 
 // Approval roles are broader than operational carrier roles.
 export const STAFF_APPLICATION_TYPES: UserType[] = [
-  UserType.Customer,
   ...STAFF_TYPES,
   UserType.Manager,
 ];

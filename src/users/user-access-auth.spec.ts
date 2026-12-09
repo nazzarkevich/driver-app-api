@@ -48,7 +48,9 @@ describe('blocked accounts across authentication paths', () => {
       updateToken: jest.fn(),
       removeToken: jest.fn().mockResolvedValue(undefined),
     };
-    auth = new AuthService(prisma, supabase, profiles, {} as any, tokens);
+    auth = new AuthService(prisma, supabase, profiles, {} as any, tokens, {
+      enqueueStaffEmail: jest.fn(),
+    } as any);
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });

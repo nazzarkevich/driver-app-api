@@ -222,6 +222,7 @@ describe('self-service contact fields', () => {
       {} as any,
       {} as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     await expect(
       service.updateSelf(actor, { [field]: 'injected' }),
@@ -241,6 +242,7 @@ describe('self-service contact fields', () => {
       { log: jest.fn() } as any,
       {} as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     await service.updateSelf(actor, {
       firstName: ' Olena ',

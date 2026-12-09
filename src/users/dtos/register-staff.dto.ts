@@ -22,12 +22,11 @@ export class RegisterStaffDto extends PickType(CreateUserDto, [
 ] as const) {
   @ApiProperty({
     required: false,
-    default: UserType.Customer,
+    default: UserType.InternationalDriver,
     enum: [
       UserType.InternationalDriver,
       UserType.ParcelCourier,
       UserType.Manager,
-      UserType.Customer,
     ],
   })
   @IsOptional()
@@ -35,9 +34,8 @@ export class RegisterStaffDto extends PickType(CreateUserDto, [
     UserType.InternationalDriver,
     UserType.ParcelCourier,
     UserType.Manager,
-    UserType.Customer,
   ])
-  type: UserType = UserType.Customer;
+  type: UserType = UserType.InternationalDriver;
 
   @IsOptional()
   @IsIn(['admin', 'tablet'])
@@ -90,14 +88,12 @@ export class ApproveStaffDto {
       UserType.InternationalDriver,
       UserType.ParcelCourier,
       UserType.Manager,
-      UserType.Customer,
     ],
   })
   @IsIn([
     UserType.InternationalDriver,
     UserType.ParcelCourier,
     UserType.Manager,
-    UserType.Customer,
   ])
   type: UserType;
 }

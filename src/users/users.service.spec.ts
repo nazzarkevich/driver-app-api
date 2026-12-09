@@ -60,6 +60,7 @@ describe('UsersService registry and access', () => {
       audit,
       {} as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
   });
   it('blocks an admin peer, audits the selected business, and treats retries as no-ops', async () => {
@@ -202,6 +203,7 @@ describe('admin account details and linkable-account permissions', () => {
       { log: jest.fn() } as any,
       updater as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     jest
       .spyOn(service, 'findOne')
@@ -230,6 +232,7 @@ describe('admin account details and linkable-account permissions', () => {
       audit as any,
       updater as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     jest
       .spyOn(service, 'findOne')
@@ -262,6 +265,7 @@ describe('admin account details and linkable-account permissions', () => {
       {} as any,
       {} as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     await service.findAll({
       page: 1,

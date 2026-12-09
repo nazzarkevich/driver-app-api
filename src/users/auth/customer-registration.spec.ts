@@ -269,6 +269,7 @@ describe('verified customer self-registration', () => {
       {} as any,
       business as any,
       {} as any,
+      { enqueueStaffEmail: jest.fn() } as any,
     );
     expect(
       (await service.registerCustomer(dto, 'identity')).user.customerProfileId,

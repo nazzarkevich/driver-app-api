@@ -1,3 +1,4 @@
+import { EmailModule } from 'src/email/email.module';
 import { Global, Module } from '@nestjs/common';
 import { TokenStorageService } from './token-storage.service';
 import { AuthService } from '../users/auth/auth.service';
@@ -8,7 +9,13 @@ import { AuthProfilesModule } from '../users/auth-profiles/auth-profiles.module'
 
 @Global()
 @Module({
-  imports: [PrismaModule, SupabaseModule, BusinessesModule, AuthProfilesModule],
+  imports: [
+    EmailModule,
+    PrismaModule,
+    SupabaseModule,
+    BusinessesModule,
+    AuthProfilesModule,
+  ],
   providers: [TokenStorageService, AuthService],
   exports: [TokenStorageService, AuthService],
 })

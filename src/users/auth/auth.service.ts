@@ -1,3 +1,4 @@
+import { EmailService } from 'src/email/email.service';
 import { registerVerifiedCustomer } from './customer-registration';
 import {
   Injectable,
@@ -33,6 +34,7 @@ export class AuthService {
     private readonly authProfilesService: AuthProfilesService,
     private readonly businessesService: BusinessesService,
     private readonly tokenStorageService: TokenStorageService,
+    private readonly emails: EmailService,
   ) {}
 
   private async findUserBySupabaseId(supabaseId: string) {
@@ -320,7 +322,11 @@ export class AuthService {
 
   async registerStaff(dto: RegisterStaffDto) {
     const type =
-      dto.app === 'admin' ? UserType.Customer : (dto.type ?? UserType.Customer);
+      dto.app === 'admin'
+        ? UserType.InternationalDriver
+        : (dto.type ?? UserType.InternationalDriver);
+    if (dto.type && !STAFF_APPLICATION_TYPES.includes(dto.type))
+      throw new BadRequestException('Invalid staff role');
     if (!STAFF_APPLICATION_TYPES.includes(type))
       throw new BadRequestException('Invalid staff role');
     if (dto.firstName.trim().length < 2 || dto.lastName.trim().length < 2) {
@@ -411,6 +417,7 @@ export class AuthService {
             email,
           },
         });
+        await this.emails.enqueueStaffEmail(tx, user, 'registration');
       });
     } catch (creationError) {
       const linked = await this.prismaService.authProfile.findUnique({

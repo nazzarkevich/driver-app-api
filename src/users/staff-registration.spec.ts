@@ -37,7 +37,7 @@ function registration() {
   });
   const tx = {
     phone: { upsert: jest.fn().mockResolvedValue({ id: 8 }) },
-    user: { create: jest.fn().mockResolvedValue({ id: 7 }) },
+    user: { create: jest.fn(async ({ data }) => ({ id: 7, ...data })) },
     authProfile: { create: jest.fn() },
   };
   const prisma = {
@@ -46,6 +46,7 @@ function registration() {
     authProfile: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const remove = jest.fn().mockResolvedValue({});
+  const emails = { enqueueStaffEmail: jest.fn() };
   const service = new AuthService(
     prisma as any,
     {
@@ -55,10 +56,36 @@ function registration() {
     {} as any,
     { getDefaultBusinessId: jest.fn().mockResolvedValue(3) } as any,
     {} as any,
+    emails as any,
   );
-  return { service, signup, tx, prisma, remove };
+  return { service, signup, tx, prisma, remove, emails };
 }
 describe('staff registration', () => {
+  it('enqueues the welcome event in the user transaction', async () => {
+    const { service, tx, emails } = registration();
+    await service.registerStaff(plainToInstance(RegisterStaffDto, input));
+    expect(emails.enqueueStaffEmail).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        id: 7,
+        businessId: 3,
+        email: 'ivan@example.com',
+      }),
+      'registration',
+    );
+  });
+  it('defaults omitted role to Driver for tablet registrations', async () => {
+    const { service, tx } = registration();
+    const dto = plainToInstance(RegisterStaffDto, {
+      ...input,
+      app: 'tablet',
+      type: undefined,
+    });
+    await service.registerStaff(dto);
+    expect(tx.user.create.mock.calls[0][0].data.type).toBe(
+      UserType.InternationalDriver,
+    );
+  });
   it('creates a confirmed identity without a verification email or redirect setting', async () => {
     const { service, signup } = registration();
     const result = await service.registerStaff(
@@ -80,9 +107,8 @@ describe('staff registration', () => {
     UserType.InternationalDriver,
     UserType.ParcelCourier,
     UserType.Manager,
-    UserType.Customer,
   ])(
-    'web registration requesting %s defaults to a pending customer',
+    'web registration requesting %s defaults to a pending driver',
     async (type) => {
       const { service, signup, tx } = registration();
       const dto = plainToInstance(RegisterStaffDto, { ...input, type });
@@ -95,7 +121,7 @@ describe('staff registration', () => {
         data: expect.objectContaining({
           email: 'ivan@example.com',
           businessId: 3,
-          type: UserType.Customer,
+          type: UserType.InternationalDriver,
           staffApprovalStatus: 'Pending',
           phoneId: 8,
         }),
@@ -149,6 +175,7 @@ describe('staff registration', () => {
 function approvals(initialType: UserType = UserType.Manager) {
   const target: any = {
     id: 7,
+    email: 'ivan@example.com',
     businessId: 3,
     type: initialType,
     isAdmin: false,
@@ -201,13 +228,15 @@ function approvals(initialType: UserType = UserType.Manager) {
   const updater = {
     confirmEmailForApproval: jest.fn().mockResolvedValue(undefined),
   };
+  const emails = { enqueueStaffEmail: jest.fn() };
   const service = new UsersService(
     prisma,
     {} as any,
     updater as any,
     {} as any,
+    emails as any,
   );
-  return { target, tx, prisma, service, updater };
+  return { target, tx, prisma, service, updater, emails };
 }
 describe('administrator approval', () => {
   it('uses a separate admin-only permission without changing carrier role-update permissions', () => {
@@ -220,7 +249,6 @@ describe('administrator approval', () => {
     );
   });
   it.each([
-    UserType.Customer,
     UserType.InternationalDriver,
     UserType.ParcelCourier,
     UserType.Manager,
@@ -269,10 +297,16 @@ describe('administrator approval', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
   it('repeating the same approval is idempotent; approving again cannot change the role', async () => {
-    const { service, tx } = approvals();
+    const { service, tx, emails } = approvals();
     await service.approveStaff(7, UserType.Manager, admin);
     await service.approveStaff(7, UserType.Manager, admin);
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(emails.enqueueStaffEmail).toHaveBeenCalledTimes(1);
+    expect(emails.enqueueStaffEmail).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ id: 7 }),
+      'approval',
+    );
     await expect(
       service.approveStaff(7, UserType.InternationalDriver, admin),
     ).rejects.toMatchObject({ status: 409 });
@@ -285,56 +319,31 @@ describe('administrator approval', () => {
   });
 });
 
-describe('customer approval profile safety', () => {
-  it('creates a customer profile inside approval and is idempotent', async () => {
-    const { service, tx, target } = approvals(UserType.Customer);
-    await service.approveStaff(7, UserType.Customer, admin);
-    expect(target.customerProfileId).toBe(51);
-    expect(target.staffApprovalStatus).toBe('Approved');
-    expect(tx.customerProfile.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ businessId: 3, phoneId: 8 }),
+describe('staff-only approval', () => {
+  it('rejects Customer as a registration or approval role', async () => {
+    const dto = plainToInstance(RegisterStaffDto, {
+      ...input,
+      type: UserType.Customer,
     });
-    await service.approveStaff(7, UserType.Customer, admin);
-    expect(tx.customerProfile.create).toHaveBeenCalledTimes(1);
-    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
-  });
-  it('requires explicit administrator selection for an existing phone match', async () => {
-    const { service, tx, target } = approvals(UserType.Customer);
-    tx.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 51 }]);
+    expect((await validate(dto)).length).toBeGreaterThan(0);
+    const { service: auth } = registration();
+    await expect(auth.registerStaff(dto)).rejects.toMatchObject({
+      status: 400,
+    });
+    const { service, tx } = approvals();
     await expect(
       service.approveStaff(7, UserType.Customer, admin),
-    ).rejects.toMatchObject({
-      response: expect.objectContaining({
-        code: 'CUSTOMER_PROFILE_REVIEW_REQUIRED',
-      }),
-    });
-    expect(target.staffApprovalStatus).toBe('Pending');
+    ).rejects.toMatchObject({ status: 400 });
     expect(tx.user.update).not.toHaveBeenCalled();
-    await service.approveStaff(7, UserType.Customer, admin, 51);
-    expect(tx.customerProfile.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 51, businessId: 3, isDeleted: false, isActive: true },
-      }),
-    );
-    expect(target.customerProfileId).toBe(51);
+  });
+  it('approves a legacy Pending Customer as a driver without linking a customer profile', async () => {
+    const { service, target, tx } = approvals(UserType.Customer);
+    await service.approveStaff(7, UserType.InternationalDriver, admin);
+    expect(target.type).toBe(UserType.InternationalDriver);
+    expect(target.staffApprovalStatus).toBe('Approved');
     expect(tx.customerProfile.create).not.toHaveBeenCalled();
   });
-  it('rejects a linked, inactive, missing or foreign customer profile', async () => {
-    const { service, tx } = approvals(UserType.Customer);
-    tx.customerProfile.findFirst.mockResolvedValue({
-      id: 51,
-      user: { id: 99 },
-    });
-    await expect(
-      service.approveStaff(7, UserType.Customer, admin, 51),
-    ).rejects.toMatchObject({ status: 409 });
-    tx.customerProfile.findFirst.mockResolvedValue(null);
-    await expect(
-      service.approveStaff(7, UserType.Customer, admin, 51),
-    ).rejects.toMatchObject({ status: 409 });
-    expect(tx.user.update).not.toHaveBeenCalled();
-  });
-  it('never accepts customer profile links for a staff role', async () => {
+  it('rejects customer profile links even for a staff role', async () => {
     const { service, prisma } = approvals(UserType.Customer);
     await expect(
       service.approveStaff(7, UserType.Manager, admin, 51),

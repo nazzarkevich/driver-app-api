@@ -1,3 +1,4 @@
+import { EmailModule } from 'src/email/email.module';
 import { RegistrationRateLimitGuard } from './registration-rate-limit.guard';
 import { UserAvatarService } from './user-avatar.service';
 import { AccountDetailsUpdater } from './account-details-updater';
@@ -10,7 +11,7 @@ import { AuthProfilesModule } from './auth-profiles/auth-profiles.module';
 import { SupabaseModule } from 'src/supabase/supabase.module';
 
 @Module({
-  imports: [AuthProfilesModule, SupabaseModule],
+  imports: [EmailModule, AuthProfilesModule, SupabaseModule],
   controllers: [UsersController, AuthController],
   providers: [
     UsersService,
