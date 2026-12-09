@@ -81,3 +81,25 @@ email using Resend. See [email delivery](docs/email-delivery.md) for configurati
 template publishing, migration, retry behavior, and operational review.
 `STAFF_WEB_CONFIRMATION_URL` is unused; no global Supabase Auth setting change is
 needed. Public signup retains its ten-attempts-per-IP-per-fifteen-minutes limit.
+
+## Database connections
+
+The Nest API owns one PrismaService through PrismaModule. Feature modules import
+PrismaModule rather than declaring PrismaService in their own providers. Paginated
+queries use `prismaService.paginated`, an extension of that same client and pool;
+do not create a separate PrismaClient for registry queries.
+
+For the Supabase transaction pooler (port 6543), retain `pgbouncer=true` and start
+with `connection_limit=5` per API process. Keep explicit pool/connect timeouts in
+DATABASE_URL. Budget connections across all replicas, local development servers,
+migrations, Auth, and other database users; do not increase the pool merely to
+hide slow queries. DIRECT_URL remains separate for migrations.
+
+A closed connection can result from a database/pooler restart, network loss, or
+resource pressure. The email worker retries on its next poll; do not reset outbox
+jobs or retry arbitrary business writes, whose commit outcome may be ambiguous.
+If disconnects recur, correlate their UTC timestamps with Supabase database and
+pooler logs, compute metrics, and local sleep/network transitions. Even a slow
+`SELECT 1` can include connection establishment or pooler/network delay rather
+than expensive SQL execution. Restart the API after changing DATABASE_URL so
+existing pools release their old connections.

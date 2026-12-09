@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
+import { createPaginatedClient } from './prisma-client';
 
 @Injectable()
 export class PrismaService
@@ -13,6 +14,7 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(PrismaService.name);
+  readonly paginated: ReturnType<typeof createPaginatedClient>;
 
   constructor(private readonly configService: ConfigService) {
     const databaseUrl = configService.get<string>('DATABASE_URL');
@@ -32,30 +34,12 @@ export class PrismaService
       errorFormat: 'pretty',
     });
 
-    if (isPgBouncer) {
+    this.paginated = createPaginatedClient(this);
+
+    if (isPgBouncer)
       this.logger.log(
-        'PgBouncer detected - using connection pooling configuration',
+        'Transaction pooler compatibility enabled; pool limits use DATABASE_URL',
       );
-      this.$extends({
-        query: {
-          $allModels: {
-            async $allOperations({ args, query }) {
-              const start = performance.now();
-              const result = await query(args);
-              const duration = performance.now() - start;
-
-              if (duration > 1000) {
-                this.logger.warn(
-                  `Slow query detected: ${duration.toFixed(2)}ms`,
-                );
-              }
-
-              return result;
-            },
-          },
-        },
-      });
-    }
 
     (this as any).$on('query', (e: any) => {
       if (e.duration > 1000) {
@@ -76,9 +60,6 @@ export class PrismaService
 
       throw new Error('DATABASE_URL is not defined.');
     }
-
-    const maskedUrl = databaseUrl.replace(/:([^:@]+)@/, ':****@');
-    this.logger.log(`DATABASE_URL format: ${maskedUrl}`);
 
     const poolConfig = this.extractPoolConfig(databaseUrl);
     this.logger.log(
@@ -104,9 +85,10 @@ export class PrismaService
   private extractPoolConfig(url: string): any {
     const urlParams = new URL(url);
     return {
-      isPgBouncer: urlParams.searchParams.has('pgbouncer'),
+      isPgBouncer: urlParams.searchParams.get('pgbouncer') === 'true',
       connectionLimit:
-        urlParams.searchParams.get('connection_limit') || 'default (17)',
+        urlParams.searchParams.get('connection_limit') ||
+        'Prisma CPU-based default',
       poolTimeout:
         urlParams.searchParams.get('pool_timeout') || 'default (10s)',
       database: urlParams.pathname.replace('/', ''),

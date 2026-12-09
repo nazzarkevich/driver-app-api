@@ -1,19 +1,16 @@
 import { CustomersService } from './customers.service';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import type { PrismaService } from 'src/prisma/prisma.service';
 import type { AuditService } from 'src/audit/audit.service';
 import type { SupabaseService } from 'src/supabase/supabase.service';
 const mockWithPages = jest.fn();
-jest.mock('src/prisma/prisma-client', () => ({
-  __esModule: true,
-  default: {
-    customerProfile: {
-      paginate: jest.fn(() => ({ withPages: mockWithPages })),
-    },
+const prismaWithPagination = {
+  customerProfile: {
+    paginate: jest.fn(() => ({ withPages: mockWithPages })),
   },
-}));
+};
 function setup() {
   const prisma = {
+    paginated: prismaWithPagination,
     business: {
       findUnique: jest.fn().mockResolvedValue({ id: 3, isActive: true }),
     },

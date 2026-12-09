@@ -14,7 +14,6 @@ import { AuthProfilesService } from 'src/users/auth-profiles/auth-profiles.servi
 import { AuditService } from 'src/audit/audit.service';
 import { UserRequestType } from 'src/users/decorators/current-user.decorator';
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { DriverProfileDto } from './dtos/driver-profile.dto';
 import { CreateDriverProfileDto } from './dtos/create-driver-profile.dto';
 import { CreateDriverWithUserDto } from './dtos/create-driver-with-user.dto';
@@ -179,7 +178,7 @@ export class DriversService {
     currentUser: UserRequestType,
   ): Promise<Pagination<DriverProfileDto>> {
     const [driversProfilesWithPagination, metadata] =
-      await prismaWithPagination.driverProfile
+      await this.prismaService.paginated.driverProfile
         .paginate({
           where: {
             isDeleted: false,

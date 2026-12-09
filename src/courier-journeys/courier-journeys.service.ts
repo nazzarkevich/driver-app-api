@@ -3,7 +3,6 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { Pagination } from 'src/dtos/pagination.dto';
 import { ParcelDto } from 'src/parcels/dtos/parcel.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { ParcelsService } from 'src/parcels/parcels.service';
 import { CourierJourneyDto } from './dtos/courier-journey.dto';
 import { CourierJourneyNoteDto } from './dtos/courier-journey-note.dto';
@@ -68,7 +67,7 @@ export class CourierJourneysService extends BaseTenantService {
   ): Promise<Pagination<ParcelDto>> {
     try {
       const [parcelsWithPagination, metadata] =
-        await prismaWithPagination.parcel
+        await this.prismaService.paginated.parcel
           .paginate({
             where: {
               courierJourneyId,

@@ -2,7 +2,6 @@ import { BadRequestException } from '@nestjs/common';
 import { UserType } from '@prisma/client';
 import { JourneysService } from './journeys.service';
 import { JourneysController } from './journeys.controller';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import type { PrismaService } from 'src/prisma/prisma.service';
 import type { ParcelsService } from 'src/parcels/parcels.service';
 import type { VehiclesService } from 'src/vehicles/vehicles.service';
@@ -11,12 +10,9 @@ import type { JourneyNumberService } from './services/journey-number.service';
 import type { JourneySummaryService } from './services/journey-summary.service';
 
 const mockWithPages = jest.fn();
-jest.mock('src/prisma/prisma-client', () => ({
-  __esModule: true,
-  default: {
-    journey: { paginate: jest.fn(() => ({ withPages: mockWithPages })) },
-  },
-}));
+const prismaWithPagination = {
+  journey: { paginate: jest.fn(() => ({ withPages: mockWithPages })) },
+};
 const user = {
   id: 7,
   name: 'Test',
@@ -29,6 +25,7 @@ const user = {
 };
 function createService() {
   const prisma = {
+    paginated: prismaWithPagination,
     business: {
       findUnique: jest.fn().mockResolvedValue({ id: 3, isActive: true }),
     },

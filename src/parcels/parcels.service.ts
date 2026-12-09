@@ -34,7 +34,6 @@ import {
   ParcelJourneyScope,
   UpdateParcelJourneyDto,
 } from './dtos/update-parcel-journey.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { UserRequestType } from 'src/users/decorators/current-user.decorator';
 import { BaseTenantService } from 'src/common/base-tenant.service';
 import { TariffsService } from 'src/tariffs/tariffs.service';
@@ -453,7 +452,7 @@ export class ParcelsService extends BaseTenantService {
     if (page) {
       // Return paginated results
       const [parcelsWithPagination, metadata] =
-        await prismaWithPagination.parcel
+        await this.prismaService.paginated.parcel
           .paginate({
             orderBy: customerId
               ? [{ createdAt: 'desc' }, { id: 'desc' }]

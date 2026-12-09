@@ -18,7 +18,6 @@ import { CreateCourierWithUserDto } from './dtos/create-courier-with-user.dto';
 import { UpdateCourierProfileDto } from './dtos/update-courier-profile.dto';
 import { CourierProfileDto } from './dtos/courier-profile.dto';
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 
 @Injectable()
 export class CouriersService {
@@ -177,7 +176,7 @@ export class CouriersService {
     businessId: number,
   ): Promise<Pagination<CourierProfileDto>> {
     const [courierProfilesWithPagination, metadata] =
-      await prismaWithPagination.courierProfile
+      await this.prismaService.paginated.courierProfile
         .paginate({
           where: {
             isDeleted: false,

@@ -15,7 +15,6 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { UserDto } from './dtos/user.dto';
 import { UpdateUserDto } from './dtos/update-user.dto';
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import {
   Prisma,
   AuditAction,
@@ -197,78 +196,79 @@ export class UsersService {
       compactPhone && /^\+?\d+$/.test(compactPhone)
         ? [compactPhone]
         : trimmedSearch?.split(/\s+/);
-    const [usersWithPagination, metadata] = await prismaWithPagination.user
-      .paginate({
-        where: {
-          businessId: currentUser.businessId,
-          isDeleted: false,
-          type,
-          isBlocked,
-          ...(linkableCustomer
-            ? {
-                type: UserType.Customer,
-                isAdmin: false,
-                isSuperAdmin: false,
-                isBlocked: false,
-                customerProfileId: null,
-                authProfiles: { some: { provider: 'Supabase' as const } },
-              }
-            : {}),
-          ...(trimmedSearch
-            ? {
-                AND: terms.map((term) => ({
-                  OR: [
-                    {
-                      firstName: {
-                        contains: term,
-                        mode: 'insensitive' as const,
+    const [usersWithPagination, metadata] =
+      await this.prismaService.paginated.user
+        .paginate({
+          where: {
+            businessId: currentUser.businessId,
+            isDeleted: false,
+            type,
+            isBlocked,
+            ...(linkableCustomer
+              ? {
+                  type: UserType.Customer,
+                  isAdmin: false,
+                  isSuperAdmin: false,
+                  isBlocked: false,
+                  customerProfileId: null,
+                  authProfiles: { some: { provider: 'Supabase' as const } },
+                }
+              : {}),
+            ...(trimmedSearch
+              ? {
+                  AND: terms.map((term) => ({
+                    OR: [
+                      {
+                        firstName: {
+                          contains: term,
+                          mode: 'insensitive' as const,
+                        },
                       },
-                    },
-                    {
-                      lastName: {
-                        contains: term,
-                        mode: 'insensitive' as const,
+                      {
+                        lastName: {
+                          contains: term,
+                          mode: 'insensitive' as const,
+                        },
                       },
-                    },
-                    {
-                      email: { contains: term, mode: 'insensitive' as const },
-                    },
-                    {
-                      phoneNumber: {
-                        OR: [
-                          {
-                            number: {
-                              contains:
-                                term
-                                  .replace(/\D/g, '')
-                                  .replace(/^0(?=\d{9,10}$)/, '') || term,
+                      {
+                        email: { contains: term, mode: 'insensitive' as const },
+                      },
+                      {
+                        phoneNumber: {
+                          OR: [
+                            {
+                              number: {
+                                contains:
+                                  term
+                                    .replace(/\D/g, '')
+                                    .replace(/^0(?=\d{9,10}$)/, '') || term,
+                              },
                             },
-                          },
-                          ...(term.startsWith('+') && term.length > 2
-                            ? Array.from(
-                                { length: Math.min(4, term.length - 2) },
-                                (_, index) => ({
-                                  countryCode: term.slice(0, index + 2),
-                                  number: { contains: term.slice(index + 2) },
-                                }),
-                              )
-                            : []),
-                        ],
+                            ...(term.startsWith('+') && term.length > 2
+                              ? Array.from(
+                                  { length: Math.min(4, term.length - 2) },
+                                  (_, index) => ({
+                                    countryCode: term.slice(0, index + 2),
+                                    number: { contains: term.slice(index + 2) },
+                                  }),
+                                )
+                              : []),
+                          ],
+                        },
                       },
-                    },
-                  ],
-                })),
-              }
-            : {}),
-        },
-        include: {
-          phoneNumber: true,
-          courierProfile: true,
-          driverProfile: true,
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      })
-      .withPages({ page });
+                    ],
+                  })),
+                }
+              : {}),
+          },
+          include: {
+            phoneNumber: true,
+            courierProfile: true,
+            driverProfile: true,
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        })
+        .withPages({ page });
 
     const users = usersWithPagination.map((user) => new UserDto(user));
 

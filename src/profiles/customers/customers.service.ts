@@ -27,7 +27,6 @@ import { AuditService } from 'src/audit/audit.service';
 import { UserRequestType } from 'src/users/decorators/current-user.decorator';
 import { BaseTenantService } from 'src/common/base-tenant.service';
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { AddAddressDto } from 'src/addresses/dtos/add-address.dto';
 import { UpdateAddressDto } from 'src/addresses/dtos/update-address.dto';
 import {
@@ -465,7 +464,7 @@ export class CustomersService extends BaseTenantService {
 
     if (page) {
       const [customersWithPagination, metadata] =
-        await prismaWithPagination.customerProfile
+        await this.prismaService.paginated.customerProfile
           .paginate({
             orderBy: {
               createdAt: 'desc',

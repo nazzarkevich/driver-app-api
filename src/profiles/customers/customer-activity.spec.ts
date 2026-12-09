@@ -5,16 +5,12 @@ import { CustomersController } from './customers.controller';
 import { CustomersService } from './customers.service';
 import { ParcelsService } from 'src/parcels/parcels.service';
 import type { PrismaService } from 'src/prisma/prisma.service';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { Permission } from 'src/permissions/permissions';
 import { PERMISSIONS_KEY } from 'src/decorators/permissions.decorator';
 const mockWithPages = jest.fn();
-jest.mock('src/prisma/prisma-client', () => ({
-  __esModule: true,
-  default: {
-    parcel: { paginate: jest.fn(() => ({ withPages: mockWithPages })) },
-  },
-}));
+const prismaWithPagination = {
+  parcel: { paginate: jest.fn(() => ({ withPages: mockWithPages })) },
+};
 const user = {
   id: 7,
   businessId: 3,
@@ -41,6 +37,7 @@ function setup() {
     ]),
   };
   const prisma = {
+    paginated: prismaWithPagination,
     business: {
       findUnique: jest.fn().mockResolvedValue({ id: 3, isActive: true }),
     },

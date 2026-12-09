@@ -2,12 +2,10 @@ import { NotFoundException } from '@nestjs/common';
 import { UserType } from '@prisma/client';
 import { VehiclesService } from './vehicles.service';
 import type { PrismaService } from 'src/prisma/prisma.service';
-import prismaWithPagination from 'src/prisma/prisma-client';
 const withPages = jest.fn();
-jest.mock('src/prisma/prisma-client', () => ({
-  __esModule: true,
-  default: { vehicle: { paginate: jest.fn(() => ({ withPages })) } },
-}));
+const prismaWithPagination = {
+  vehicle: { paginate: jest.fn(() => ({ withPages })) },
+};
 const vehicle = {
   id: 1,
   businessId: 3,
@@ -32,6 +30,7 @@ const user = {
 };
 function setup() {
   const prisma = {
+    paginated: prismaWithPagination,
     business: {
       findUnique: jest.fn().mockResolvedValue({ id: 3, isActive: true }),
     },

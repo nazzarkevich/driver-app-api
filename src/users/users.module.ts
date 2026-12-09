@@ -7,17 +7,16 @@ import { AccountDetailsUpdater } from './account-details-updater';
 import { Module } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
-import { PrismaService } from 'src/prisma/prisma.service';
+import { PrismaModule } from 'src/prisma/prisma.module';
 import { AuthController } from './auth/auth.controller';
 import { AuthProfilesModule } from './auth-profiles/auth-profiles.module';
 import { SupabaseModule } from 'src/supabase/supabase.module';
 
 @Module({
-  imports: [EmailModule, AuthProfilesModule, SupabaseModule],
+  imports: [PrismaModule, EmailModule, AuthProfilesModule, SupabaseModule],
   controllers: [UsersController, AuthController],
   providers: [
     UsersService,
-    PrismaService,
     AccountDetailsUpdater,
     UserAvatarService,
     RegistrationRateLimitGuard,

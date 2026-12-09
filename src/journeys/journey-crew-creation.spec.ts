@@ -8,10 +8,6 @@ import type { VehiclesService } from 'src/vehicles/vehicles.service';
 import type { DriversService } from 'src/profiles/drivers/drivers.service';
 import type { JourneyNumberService } from './services/journey-number.service';
 
-jest.mock('src/prisma/prisma-client', () => ({
-  __esModule: true,
-  default: {},
-}));
 const user = {
   id: 7,
   name: 'Test',

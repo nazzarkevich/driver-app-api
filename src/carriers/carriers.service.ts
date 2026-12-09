@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import { PrismaService } from 'src/prisma/prisma.service';
 import { UserType } from '@prisma/client';
 
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { CarrierDto } from './dtos/carrier.dto';
 
 const USER_SELECT = {
@@ -42,6 +42,7 @@ const USER_SELECT = {
 
 @Injectable()
 export class CarriersService {
+  constructor(private readonly prismaService: PrismaService) {}
   async findAll(
     page: number,
     search: string | undefined,
@@ -91,13 +92,14 @@ export class CarriersService {
       ];
     }
 
-    const [usersWithPagination, metadata] = await prismaWithPagination.user
-      .paginate({
-        where,
-        select: USER_SELECT,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      })
-      .withPages({ page });
+    const [usersWithPagination, metadata] =
+      await this.prismaService.paginated.user
+        .paginate({
+          where,
+          select: USER_SELECT,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        })
+        .withPages({ page });
 
     const carriers = usersWithPagination.map((user) => {
       const isDriver = user.type === UserType.InternationalDriver;

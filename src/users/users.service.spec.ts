@@ -4,12 +4,8 @@ import { UsersService } from './users.service';
 import { UserRequestType } from './decorators/current-user.decorator';
 import { assertCanChangeUserAccess } from './user-access';
 import { assertAccountAccess } from './staff-access';
-import prismaWithPagination from '../prisma/prisma-client';
 
-jest.mock('../prisma/prisma-client', () => ({
-  __esModule: true,
-  default: { user: { paginate: jest.fn() } },
-}));
+const prismaWithPagination = { user: { paginate: jest.fn() } };
 const actor = {
   id: 7,
   businessId: 3,
@@ -56,7 +52,10 @@ describe('UsersService registry and access', () => {
     };
     audit = { log: jest.fn() };
     service = new UsersService(
-      { $transaction: async (fn) => fn(tx) } as any,
+      {
+        paginated: prismaWithPagination,
+        $transaction: async (fn) => fn(tx),
+      } as any,
       audit,
       {} as any,
       {} as any,
@@ -261,7 +260,7 @@ describe('admin account details and linkable-account permissions', () => {
       withPages: jest.fn().mockResolvedValue([[], {}]),
     });
     const service = new UsersService(
-      {} as any,
+      { paginated: prismaWithPagination } as any,
       {} as any,
       {} as any,
       {} as any,

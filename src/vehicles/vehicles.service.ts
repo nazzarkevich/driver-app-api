@@ -6,7 +6,6 @@ import { CreateVehicleDto } from './dtos/create-vehicle.dto';
 import { UpdateVehicleDto } from './dtos/update-vehicle.dto';
 import { BaseTenantService } from 'src/common/base-tenant.service';
 import { Prisma } from '@prisma/client';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import type { Pagination } from 'src/dtos/pagination.dto';
 import type { UserRequestType } from 'src/users/decorators/current-user.decorator';
 
@@ -52,7 +51,7 @@ export class VehiclesService extends BaseTenantService {
       { id: 'desc' },
     ];
     if (filters.page !== undefined) {
-      const [items, metadata] = await prismaWithPagination.vehicle
+      const [items, metadata] = await this.prismaService.paginated.vehicle
         .paginate({ where, orderBy })
         .withPages({ page: filters.page });
       return {

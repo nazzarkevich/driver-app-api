@@ -18,7 +18,6 @@ import { ParcelsService } from 'src/parcels/parcels.service';
 import { VehiclesService } from 'src/vehicles/vehicles.service';
 import { DriversService } from 'src/profiles/drivers/drivers.service';
 import { Pagination } from 'src/dtos/pagination.dto';
-import prismaWithPagination from 'src/prisma/prisma-client';
 import { BaseTenantService } from 'src/common/base-tenant.service';
 import { VehicleDto } from 'src/vehicles/dtos/vehicle.dto';
 import { JourneyNumberService } from './services/journey-number.service';
@@ -270,7 +269,7 @@ export class JourneysService extends BaseTenantService {
 
     try {
       const [journeyParcelsWithPagination, metadata] =
-        await prismaWithPagination.parcel
+        await this.prismaService.paginated.parcel
           .paginate({
             where: {
               journeyId,
@@ -401,7 +400,7 @@ export class JourneysService extends BaseTenantService {
     if (page) {
       // Return paginated results
       const [journeysWithPagination, metadata] =
-        await prismaWithPagination.journey
+        await this.prismaService.paginated.journey
           .paginate({
             orderBy: {
               departureDate: 'desc',
