@@ -19,7 +19,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "seed:dev": "NODE_ENV=development npx prisma db seed",
-    "seed:prod": "NODE_ENV=production npx prisma db seed"
+    "seed:prod": "NODE_ENV=production npx prisma db seed",
+    "test:delivery-lists:integration": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config test/jest-delivery-lists.json --runInBand"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",
@@ -42,7 +43,8 @@
     "resend": "^6.43.0",
     "rxjs": "^7.8.1",
     "sharp": "0.35.6",
-    "uuid": "^11.1.0"
+    "uuid": "^11.1.0",
+    "pdfkit": "^0.17.2"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.0.0",
@@ -66,7 +68,9 @@
     "ts-loader": "^9.4.3",
     "ts-node": "^10.9.1",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^5.1.3"
+    "typescript": "^5.1.3",
+    "@types/pdfkit": "^0.17.3",
+    "@electric-sql/pglite": "^0.3.14"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"

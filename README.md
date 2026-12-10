@@ -109,3 +109,9 @@ pooler logs, compute metrics, and local sleep/network transitions. Even a slow
 `SELECT 1` can include connection establishment or pooler/network delay rather
 than expensive SQL execution. Restart the API after changing DATABASE_URL so
 existing pools release their old connections.
+
+## Journey delivery lists
+
+Journeys now have company-shared delivery lists, parcel membership management and
+PDF exports. Apply migration `20261210120000_journey_delivery_lists` before enabling
+the admin panel tab. See [delivery-list API, lifecycle and rollout](docs/journey-delivery-lists.md).

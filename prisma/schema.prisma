@@ -58,6 +58,9 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  responsibleDeliveryLists JourneyDeliveryList[]
+
+  @@unique([id, businessId])
   @@unique([businessId, email])
   @@index([businessId, staffApprovalStatus, createdAt])
   @@index([businessId])
@@ -198,25 +201,25 @@ model TrackingRateLimit {
 }
 
 model CustomerProfile {
-  id                Int                       @id @default(autoincrement())
-  businessId        Int
-  createdAt         DateTime                  @default(now())
-  updatedAt         DateTime                  @updatedAt
-  firstName         String?
-  gender            Gender?
-  lastName          String?
-  email             String?
-  isDeleted         Boolean                   @default(false)
-  isActive          Boolean                   @default(true)
-  phoneId           Int                       @unique
-  addresses         Address[]
-  business          Business                  @relation(fields: [businessId], references: [id])
-  novaPostAddresses CustomerNovaPostAddress[]
-  phoneNumber       Phone                     @relation(fields: [phoneId], references: [id])
-  parcelsReceived   Parcel[]                  @relation("receivedParcels")
-  parcelsSent       Parcel[]                  @relation("sentParcels")
-  user              User?
-  notes             CustomerNote[]
+  id                   Int                                @id @default(autoincrement())
+  businessId           Int
+  createdAt            DateTime                           @default(now())
+  updatedAt            DateTime                           @updatedAt
+  firstName            String?
+  gender               Gender?
+  lastName             String?
+  email                String?
+  isDeleted            Boolean                            @default(false)
+  isActive             Boolean                            @default(true)
+  phoneId              Int                                @unique
+  addresses            Address[]
+  business             Business                           @relation(fields: [businessId], references: [id])
+  novaPostAddresses    CustomerNovaPostAddress[]
+  phoneNumber          Phone                              @relation(fields: [phoneId], references: [id])
+  parcelsReceived      Parcel[]                           @relation("receivedParcels")
+  parcelsSent          Parcel[]                           @relation("sentParcels")
+  user                 User?
+  notes                CustomerNote[]
   notificationConsents CustomerNotificationConsentEvent[]
 
   @@index([businessId])
@@ -358,10 +361,15 @@ model Parcel {
   paymentRequests                 ParcelPaymentRequest[]
   statusTransitions               ParcelStatusTransition[]
 
+  deliveryListId                Int?
+  deliveryListMembershipVersion String               @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deliveryList                  JourneyDeliveryList? @relation(fields: [deliveryListId, journeyId, businessId], references: [id, journeyId, businessId], onDelete: Restrict, onUpdate: Restrict)
+
   selectedPriceId Int?         @unique
   selectedPrice   ParcelPrice? @relation("SelectedParcelPrice", fields: [selectedPriceId], references: [id])
 
   @@unique([businessId, trackingNumber])
+  @@index([businessId, journeyId, deliveryListId, isDeleted, id], map: "parcel_delivery_list_idx")
   @@index([journeyId, isDeleted])
   @@index([selectedPriceId])
   @@index([groupId])
@@ -534,6 +542,11 @@ model Journey {
   journeyNotes      JourneyNote[]
   statusTransitions JourneyStatusTransition[]
 
+  deliveryListsRevision      String                @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deliveryListsInitializedAt DateTime?
+  deliveryLists              JourneyDeliveryList[]
+
+  @@unique([id, businessId])
   @@index([journeyNumber])
   @@index([businessId, departureDate])
   @@index([startCountryId])
@@ -1078,24 +1091,46 @@ model CustomerNotificationConsentEvent {
 }
 
 model EmailOutbox {
-  id                String   @id @default(uuid())
-  eventKey          String   @unique
+  id                String    @id @default(uuid())
+  eventKey          String    @unique
   userId            Int
   businessId        Int
   event             String
   payload           Json
-  status            String   @default("pending")
-  attempts          Int      @default(0)
-  nextAttemptAt     DateTime @default(now())
+  status            String    @default("pending")
+  attempts          Int       @default(0)
+  nextAttemptAt     DateTime  @default(now())
   firstAttemptAt    DateTime?
   leaseUntil        DateTime?
   leaseToken        String?
   providerMessageId String?
   lastError         String?
   sentAt            DateTime?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   @@index([status, nextAttemptAt])
   @@index([userId, event, status])
+}
+
+enum JourneyDeliveryListKind {
+  Custom
+  NovaPost
+}
+
+model JourneyDeliveryList {
+  id                Int                     @id @default(autoincrement())
+  journeyId         Int
+  businessId        Int
+  kind              JourneyDeliveryListKind @default(Custom)
+  name              String                  @db.VarChar(120)
+  responsibleUserId Int?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  journey           Journey                 @relation(fields: [journeyId, businessId], references: [id, businessId], onDelete: Cascade, onUpdate: Restrict)
+  responsible       User?                   @relation(fields: [responsibleUserId, businessId], references: [id, businessId], onDelete: Restrict, onUpdate: Restrict)
+  parcels           Parcel[]
+
+  @@unique([id, journeyId, businessId])
+  @@index([businessId, journeyId, createdAt, id], map: "delivery_list_order_idx")
 }

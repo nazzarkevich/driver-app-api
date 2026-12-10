@@ -1,3 +1,4 @@
+import { DeliveryListsModule } from 'src/delivery-lists/delivery-lists.module';
 import { Module } from '@nestjs/common';
 
 import { JourneysService } from './journeys.service';
@@ -10,7 +11,13 @@ import { JourneyNumberService } from './services/journey-number.service';
 import { JourneySummaryService } from './services/journey-summary.service';
 
 @Module({
-  imports: [PrismaModule, ParcelsModule, VehiclesModule, DriversModule],
+  imports: [
+    PrismaModule,
+    ParcelsModule,
+    VehiclesModule,
+    DriversModule,
+    DeliveryListsModule,
+  ],
   exports: [JourneysService],
   providers: [JourneysService, JourneyNumberService, JourneySummaryService],
   controllers: [JourneysController],
