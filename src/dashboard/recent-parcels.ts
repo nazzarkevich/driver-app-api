@@ -9,6 +9,8 @@ export const recentParcelSelect = {
   createdAt: true,
   parcelType: true,
   deliveryStatus: true,
+  isDamaged: true,
+  isLost: true,
   paymentStatus: true,
   price: true,
   weight: true,

@@ -163,6 +163,8 @@ describe('compact management reporting', () => {
         createdAt: new Date(),
         parcelType: 'Regular',
         deliveryStatus: 'PickedUp',
+        isDamaged: true,
+        isLost: false,
         paymentStatus: 'NotPaid',
         price: new Prisma.Decimal('35.50'),
         weight: new Prisma.Decimal('2.500'),
@@ -182,6 +184,8 @@ describe('compact management reporting', () => {
     expect(result.recentParcels).toEqual([
       expect.objectContaining({
         id: 101,
+        isDamaged: true,
+        isLost: false,
         price: 35.5,
         weight: 2.5,
         paymentCurrency: 'GBP',
@@ -189,6 +193,11 @@ describe('compact management reporting', () => {
         novaPostWarehouse: expect.objectContaining({ cityName: 'Львів' }),
       }),
     ]);
+    expect(tx.parcel.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ isDamaged: true, isLost: true }),
+      }),
+    );
     expect(tx.journey.findMany).toHaveBeenCalledTimes(1);
     expect(tx.$queryRaw).not.toHaveBeenCalled();
   });

@@ -42,3 +42,22 @@ saved collections separately before launch.
 Quotes use current eligible tariffs again at save time. Existing snapshots remain
 unchanged until an explicit repricing action. Automatic discounts are not active
 in this pricing path; manual overrides with reasons are covered, including zero.
+
+## Manual price comments in parcel history
+
+New parcel creation events include the original calculated price, final manual
+price, currency, and trimmed override reason. This includes zero and an explicit
+override equal to the tariff price, so a saved comment is not silently discarded.
+The existing event actor and timestamp describe who recorded it and when.
+
+For older `ParcelCreated` events with no reason, the history read can enrich the
+response from the earliest price snapshot in the requested business. Its author
+must match the creation event and its timestamp cannot be later. A missing reason,
+missing snapshot, or mismatched/absent actor leaves the event unchanged. New events
+and later repricing events do not need this compatibility lookup. No data backfill
+or schema migration is required.
+
+`src/audit/parcel-price-reason-history.spec.ts` covers real creation-to-history
+propagation, legacy recovery, page metadata, business scope, independent group
+comments, and protection against substituting a later or unattributed reason.
+Deploy the backend change before the panel's separate-line reason rendering.

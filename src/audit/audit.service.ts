@@ -204,18 +204,55 @@ export class AuditService {
       this.prisma.auditLog.count({ where }),
     ]);
     const pageCount = Math.ceil(totalCount / pageSize);
+    const items = logs.map((log) => {
+      const metadata = (log.metadata ?? {}) as Record<string, unknown>;
+      return {
+        id: log.id,
+        eventType: metadata.eventType,
+        createdAt: log.createdAt,
+        actor: log.user,
+        details: sanitizeAuditMetadata(metadata.details ?? {}),
+      };
+    });
+    const missingCreationReason = (item: (typeof items)[number]) =>
+      item.eventType === 'ParcelCreated' &&
+      !(typeof item.details.reason === 'string' && item.details.reason.trim());
+    if (items.some(missingCreationReason)) {
+      // Later repricing must not rewrite the reason attributed to creation.
+      const initialPrice = await this.prisma.parcelPrice.findFirst({
+        where: { parcelId, parcel: { businessId } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: {
+          baseAmount: true,
+          finalAmount: true,
+          currency: true,
+          changeReason: true,
+          changedByUserId: true,
+          createdAt: true,
+        },
+      });
+      if (initialPrice?.changeReason?.trim()) {
+        for (const [index, item] of items.entries()) {
+          if (
+            missingCreationReason(item) &&
+            initialPrice.changedByUserId != null &&
+            initialPrice.changedByUserId === logs[index].userId &&
+            initialPrice.createdAt.getTime() <= item.createdAt.getTime()
+          ) {
+            item.details = {
+              ...item.details,
+              previousPrice: initialPrice.baseAmount.toString(),
+              price: initialPrice.finalAmount.toString(),
+              currency: initialPrice.currency,
+              reason: initialPrice.changeReason.trim(),
+            };
+          }
+        }
+      }
+    }
 
     return {
-      items: logs.map((log) => {
-        const metadata = (log.metadata ?? {}) as Record<string, unknown>;
-        return {
-          id: log.id,
-          eventType: metadata.eventType,
-          createdAt: log.createdAt,
-          actor: log.user,
-          details: sanitizeAuditMetadata(metadata.details ?? {}),
-        };
-      }),
+      items,
       currentPage,
       pageCount,
       totalCount,

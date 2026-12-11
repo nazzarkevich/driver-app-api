@@ -8,6 +8,7 @@ import {
   IsString,
   MaxLength,
   Min,
+  Max,
   ValidateIf,
   IsEmpty,
   IsDateString,
@@ -37,8 +38,9 @@ export class UpdateParcelDto {
   priceOverride?: number | null;
 
   @ValidateIf((_, value) => value !== null)
-  @IsNumber()
-  @Min(0)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(99999999.99)
   @IsOptional()
   parcelMoneyAmount?: number | null;
 

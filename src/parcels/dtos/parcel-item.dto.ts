@@ -1,6 +1,8 @@
 import { ParcelPickupDto } from './parcel-pickup.dto';
 import { DeliveryStatus, ParcelType, PaymentParty } from '@prisma/client';
 import {
+  Max,
+  ValidateIf,
   IsOptional,
   IsNumber,
   IsEnum,
@@ -31,8 +33,12 @@ export class ParcelItemDto {
   @IsNotEmpty()
   parcelType: ParcelType;
 
-  @IsNumber()
-  @IsOptional()
+  @ValidateIf(
+    (dto, value) => dto.parcelType === ParcelType.Money || value != null,
+  )
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  @Max(99999999.99)
   parcelMoneyAmount?: number;
 
   @IsBoolean()

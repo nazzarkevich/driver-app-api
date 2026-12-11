@@ -1,3 +1,4 @@
+import { normalizeParcelMoneyAmount } from './parcel-money-amount';
 import { paymentAttentionWhere } from './payment-attention';
 import {
   canAssignParcelPickup,
@@ -750,6 +751,7 @@ export class ParcelsService extends BaseTenantService {
       tariffId,
       priceOverride,
       priceOverrideReason,
+      parcelMoneyAmount,
       note,
       expectedUpdatedAt,
       ...parcelAttrs
@@ -803,7 +805,16 @@ export class ParcelsService extends BaseTenantService {
       };
       let repricingDetails: Prisma.InputJsonObject | undefined;
 
-      if (attrs.parcelType && attrs.parcelType !== ParcelType.Money) {
+      if (
+        parcelMoneyAmount !== undefined ||
+        (attrs.parcelType === ParcelType.Money &&
+          parcel.parcelType !== ParcelType.Money)
+      ) {
+        updateData.parcelMoneyAmount = normalizeParcelMoneyAmount(
+          attrs.parcelType ?? parcel.parcelType,
+          parcelMoneyAmount,
+        );
+      } else if (attrs.parcelType && attrs.parcelType !== ParcelType.Money) {
         updateData.parcelMoneyAmount = null;
       }
 
@@ -1688,6 +1699,10 @@ export class ParcelsService extends BaseTenantService {
 
         const pickupRecordedAt = new Date();
         for (const parcelItem of parcels) {
+          const parcelMoneyAmount = normalizeParcelMoneyAmount(
+            parcelItem.parcelType,
+            parcelItem.parcelMoneyAmount,
+          );
           const requestedInitialDeliveryStatus =
             parcelItem.initialDeliveryStatus ??
             DeliveryStatus.AtOriginWarehouse;
@@ -1833,7 +1848,7 @@ export class ParcelsService extends BaseTenantService {
               paymentCurrency: tariff.business.currency,
               paymentReconciliationState: PaymentReconciliationState.Reconciled,
               paidBy: parcelItem.paidBy ?? PaymentParty.Sender,
-              parcelMoneyAmount: parcelItem.parcelMoneyAmount,
+              parcelMoneyAmount,
               hasBorderCheck: parcelItem.hasBorderCheck,
               senderId,
               recipientId,
@@ -1968,6 +1983,14 @@ export class ParcelsService extends BaseTenantService {
                 trackingNumber: parcel.trackingNumber,
                 journeyId,
                 deliveryStatus: initialDeliveryStatus,
+                ...(parcelItem.priceOverride != null
+                  ? {
+                      previousPrice: String(calculatedPrice),
+                      price: String(finalPrice),
+                      currency: tariff.business.currency,
+                      reason: parcelItem.priceOverrideReason!.trim(),
+                    }
+                  : {}),
               },
             ),
           });
