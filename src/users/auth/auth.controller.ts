@@ -1,4 +1,6 @@
-import { HttpCode } from '@nestjs/common';
+import { HttpCode, NotFoundException } from '@nestjs/common';
+import { AuthRateLimitGuard } from './auth-rate-limit.guard';
+import { legacySignupEnabled } from 'src/runtime-options';
 import { PasswordRecoveryService } from './password-recovery.service';
 import { PasswordRecoveryRateLimitGuard } from './password-recovery-rate-limit.guard';
 import { ForgotPasswordDto, ResetPasswordDto } from './password-recovery.dto';
@@ -75,7 +77,9 @@ export class AuthController {
   })
   @Public()
   @Post('/signup')
+  @UseGuards(RegistrationRateLimitGuard)
   async createUser(@Body() body: CreateUserDto) {
+    if (!legacySignupEnabled(process.env)) throw new NotFoundException();
     return this.authService.signUp(body);
   }
 
@@ -92,6 +96,7 @@ export class AuthController {
   @ApiBadRequestResponse({ description: "User doesn't exist" })
   @Public()
   @Post('/login')
+  @UseGuards(AuthRateLimitGuard)
   async login(@Body() body: SignInDto, @Req() request: Request) {
     const result = await this.authService.signIn(body);
     console.log('[AuthTrace] login response', {
@@ -107,6 +112,7 @@ export class AuthController {
   @ApiBadRequestResponse({ description: 'OAuth authentication failed' })
   @Public()
   @Post('/oauth')
+  @UseGuards(AuthRateLimitGuard)
   async oauthSignIn(@Body() body: OAuthSignInDto) {
     return this.authService.handleOAuthSignIn(
       body.provider,
@@ -121,6 +127,7 @@ export class AuthController {
   @ApiBadRequestResponse({ description: 'Invalid refresh token' })
   @Public()
   @Post('/refresh')
+  @UseGuards(AuthRateLimitGuard)
   async refreshToken(@Body() body: RefreshTokenDto, @Req() request: Request) {
     const refreshToken =
       body.refreshToken || request.headers['x-refresh-token'];
@@ -161,7 +168,7 @@ export class AuthController {
   })
   @ApiBearerAuth()
   @Public()
-  @UseGuards(SupabaseVerifyGuard)
+  @UseGuards(AuthRateLimitGuard, SupabaseVerifyGuard)
   @Post('/register/customer')
   async registerCustomer(
     @Body() body: RegisterCustomerDto,

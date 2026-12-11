@@ -6,6 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { requestLogPath } from '../common/request-log-path';
 
 @Catch(HttpException)
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -18,17 +19,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const status = exception.getStatus();
     const errorDetails = exception.getResponse();
 
-    const requestUrl =
-      request.path.startsWith('/auth/password/') ||
-      request.path.startsWith('/public/tracking') ||
-      request.path.startsWith('/shipments')
-        ? request.path
-        : request.path.startsWith('/address-search')
-          ? '/address-search/[redacted]'
-          : request.originalUrl;
-    this.logger.error(
-      `${request.method} ${requestUrl} ${status} error: ${exception.message}`,
-    );
+    this.logger.error(`${request.method} ${requestLogPath(request)} ${status}`);
 
     response.status(status).json({
       statusCode: status,

@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { sanitizeAuditMetadata } from './audit-metadata';
 import { AuditAction } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRequestType } from '../users/decorators/current-user.decorator';
@@ -27,6 +28,15 @@ export class AuditService {
 
   async log(input: AuditLogInput): Promise<void> {
     try {
+      const businessId =
+        input.businessId ??
+        (input.userId ? await this.getUserBusinessId(input.userId) : undefined);
+      if (
+        (input.userId || businessId !== undefined) &&
+        (!Number.isSafeInteger(businessId) || businessId < 1)
+      ) {
+        throw new Error('Audit business scope is required');
+      }
       await this.prisma.auditLog.create({
         data: {
           userId: input.userId,
@@ -34,21 +44,21 @@ export class AuditService {
           entityType: input.entityType,
           entityId: input.entityId,
           description: input.description,
-          metadata: input.metadata,
+          metadata: sanitizeAuditMetadata(input.metadata),
           ipAddress: input.ipAddress,
           userAgent: input.userAgent,
           sessionId: input.sessionId,
           method: input.method,
-          endpoint: input.endpoint,
+          endpoint: input.endpoint?.split('?')[0],
           requestId: input.requestId,
           duration: input.duration,
           statusCode: input.statusCode,
-          businessId: input.businessId,
+          businessId,
         },
       });
     } catch (error) {
       // Log error but don't throw to avoid breaking main functionality
-      console.error('Failed to create audit log:', error);
+      console.error('Failed to create audit log');
     }
   }
 
@@ -92,7 +102,7 @@ export class AuditService {
     userId?: number;
     action?: AuditAction;
     entityType?: string;
-    businessId?: number;
+    businessId: number;
     startDate?: Date;
     endDate?: Date;
     page?: number;
@@ -109,12 +119,14 @@ export class AuditService {
       limit = 50,
     } = filters;
 
-    const where: any = {};
+    if (!Number.isSafeInteger(businessId) || businessId < 1) {
+      throw new ForbiddenException('Audit business scope is required');
+    }
+    const where: any = { businessId };
 
     if (userId) where.userId = userId;
     if (action) where.action = action;
     if (entityType) where.entityType = entityType;
-    if (businessId) where.businessId = businessId;
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) where.createdAt.gte = startDate;
@@ -149,7 +161,11 @@ export class AuditService {
     ]);
 
     return {
-      data: logs,
+      data: logs.map((log) => ({
+        ...log,
+        metadata: sanitizeAuditMetadata(log.metadata),
+        endpoint: log.endpoint?.split('?')[0] ?? log.endpoint,
+      })),
       pagination: {
         page,
         limit,
@@ -197,7 +213,7 @@ export class AuditService {
           eventType: metadata.eventType,
           createdAt: log.createdAt,
           actor: log.user,
-          details: (metadata.details ?? {}) as Record<string, unknown>,
+          details: sanitizeAuditMetadata(metadata.details ?? {}),
         };
       }),
       currentPage,

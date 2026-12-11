@@ -14,6 +14,8 @@ import {
 } from '../users/decorators/current-user.decorator';
 import { Permissions } from 'src/decorators/permissions.decorator';
 import { Permission } from 'src/permissions/permissions';
+import { resolveBusinessScope } from 'src/common/business-scope';
+import { BadRequestException } from '@nestjs/common';
 
 @ApiTags('Audit')
 @Controller('audit')
@@ -39,26 +41,20 @@ export class AuditController {
     @Query('entityType', new DefaultValuePipe(null)) entityType?: string,
     @Query('startDate', new DefaultValuePipe(null)) startDate?: string,
     @Query('endDate', new DefaultValuePipe(null)) endDate?: string,
+    @Query('businessId') businessId?: string,
   ) {
     const filters: any = {
-      page,
-      limit: Math.min(limit, 100), // Cap at 100 records per page
+      page: this.positiveInteger(page),
+      limit: Math.min(this.positiveInteger(limit), 100),
+      businessId: this.businessScope(currentUser, businessId),
     };
 
-    // Only allow viewing business-specific logs unless user is admin
-    if (!currentUser.isAdmin) {
-      // Get user's business ID from the audit service
-      const userBusinessId = await this.getUserBusinessId();
-      if (userBusinessId) {
-        filters.businessId = userBusinessId;
-      }
-    }
-
-    if (userId) filters.userId = parseInt(userId);
+    if (userId !== undefined && userId !== null)
+      filters.userId = this.positiveInteger(Number(userId));
     if (action) filters.action = action;
     if (entityType) filters.entityType = entityType;
-    if (startDate) filters.startDate = new Date(startDate);
-    if (endDate) filters.endDate = new Date(endDate);
+    if (startDate) filters.startDate = this.validDate(startDate);
+    if (endDate) filters.endDate = this.validDate(endDate);
 
     return this.auditService.getAuditLogs(filters);
   }
@@ -71,20 +67,14 @@ export class AuditController {
     @Param('userId', ParseIntPipe) userId: number,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
+    @Query('businessId') businessId?: string,
   ) {
-    const filters: any = {
-      userId,
-      page,
-      limit: Math.min(limit, 100),
+    const filters = {
+      userId: this.positiveInteger(userId),
+      page: this.positiveInteger(page),
+      limit: Math.min(this.positiveInteger(limit), 100),
+      businessId: this.businessScope(currentUser, businessId),
     };
-
-    // Only allow viewing business-specific logs unless user is admin
-    if (!currentUser.isAdmin) {
-      const userBusinessId = await this.getUserBusinessId();
-      if (userBusinessId) {
-        filters.businessId = userBusinessId;
-      }
-    }
 
     return this.auditService.getAuditLogs(filters);
   }
@@ -92,22 +82,13 @@ export class AuditController {
   @Get('stats')
   @Permissions(Permission.AUDIT_READ)
   @ApiOperation({ summary: 'Get audit statistics' })
-  async getAuditStats(@CurrentUser() currentUser: UserRequestType) {
-    // This is a placeholder for audit statistics
-    // You can implement this based on your specific needs
-    const filters: any = {};
-
-    if (!currentUser.isAdmin) {
-      const userBusinessId = await this.getUserBusinessId();
-      if (userBusinessId) {
-        filters.businessId = userBusinessId;
-      }
-    }
-
-    // For now, just return basic stats
+  async getAuditStats(
+    @CurrentUser() currentUser: UserRequestType,
+    @Query('businessId') businessId?: string,
+  ) {
     const logs = await this.auditService.getAuditLogs({
-      ...filters,
-      limit: 1000, // Get more records for stats
+      businessId: this.businessScope(currentUser, businessId),
+      limit: 1000,
     });
 
     const actionCounts = logs.data.reduce(
@@ -134,10 +115,23 @@ export class AuditController {
     };
   }
 
-  private async getUserBusinessId(): Promise<number | undefined> {
-    // This is a helper method to get user's business ID
-    // In a real implementation, you might want to inject PrismaService
-    // For now, we'll return undefined and let the service handle it
-    return undefined;
+  private businessScope(user: UserRequestType, requested?: string): number {
+    const id = resolveBusinessScope(user, requested);
+    return this.positiveInteger(id);
+  }
+
+  private positiveInteger(value: number): number {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new BadRequestException('Expected a positive integer');
+    }
+    return value;
+  }
+
+  private validDate(value: string): Date {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) {
+      throw new BadRequestException('Invalid audit date');
+    }
+    return date;
   }
 }

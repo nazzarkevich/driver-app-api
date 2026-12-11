@@ -16,6 +16,7 @@ import {
 import { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
+import { serverPort, swaggerEnabled } from './runtime-options';
 import { createCorsOptions } from './cors.config';
 import { getAllConstraints, getCustomValidationError } from '../utils';
 import { HttpExceptionFilter } from './exception-filters/http-exception.fiter';
@@ -45,20 +46,26 @@ async function bootstrap() {
   app.getHttpAdapter().getInstance().disable('etag');
   app.use((_request: Request, response: Response, next: NextFunction) => {
     response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Frame-Options', 'DENY');
     next();
   });
 
-  const config = new DocumentBuilder()
-    .setTitle('Driver API')
-    .setDescription('Driver API description')
-    .setVersion('1.0')
-    .build();
-  const options: SwaggerDocumentOptions = {
-    operationIdFactory: (controllerKey: string, methodKey: string) => methodKey,
-  };
-  const document = SwaggerModule.createDocument(app, config, options);
+  if (swaggerEnabled(process.env)) {
+    const config = new DocumentBuilder()
+      .setTitle('Driver API')
+      .setDescription('Driver API description')
+      .setVersion('1.0')
+      .build();
+    const options: SwaggerDocumentOptions = {
+      operationIdFactory: (controllerKey: string, methodKey: string) =>
+        methodKey,
+    };
+    const document = SwaggerModule.createDocument(app, config, options);
 
-  SwaggerModule.setup('api', app, document);
+    SwaggerModule.setup('api', app, document);
+  }
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -79,7 +86,7 @@ async function bootstrap() {
 
   app.useGlobalFilters(new HttpExceptionFilter(loggerInstance));
 
-  await app.listen(3000);
+  await app.listen(serverPort(process.env));
 }
 
 bootstrap();

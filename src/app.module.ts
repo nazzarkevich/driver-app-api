@@ -8,6 +8,7 @@ import { AppService } from './app.service';
 import { SupabaseAuthGuard } from './guards/supabase-auth.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
 import { AppController } from './app.controller';
+import { HealthController } from './health.controller';
 import { UsersModule } from './users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { UserInterceptor } from './users/interceptor/user.interceptor';
@@ -101,7 +102,7 @@ import { TariffGroupsModule } from './tariff-groups/tariff-groups.module';
     NovaPostModule,
     AddressSearchModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, HealthController],
   providers: [
     AppService,
     {

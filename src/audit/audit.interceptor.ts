@@ -9,6 +9,7 @@ import { tap } from 'rxjs/operators';
 import { AuditService } from './audit.service';
 import { UserRequestType } from '../users/decorators/current-user.decorator';
 import { v4 as uuidv4 } from 'uuid';
+import { requestLogPath } from '../common/request-log-path';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
@@ -22,18 +23,9 @@ export class AuditInterceptor implements NestInterceptor {
 
     // Extract request information
     const method = request.method;
-    const addressLookup = /^\/(?:api\/)?address-search(?:\/|$)/.test(
-      request.path ?? '',
-    );
-    const endpoint = addressLookup ? '/address-search/[redacted]' : request.url;
-    const query = addressLookup
-      ? {
-          countryCode: request.query?.countryCode,
-          provider: request.query?.provider,
-        }
-      : request.query;
-    const params = addressLookup ? {} : request.params;
+    const endpoint = requestLogPath(request);
     if (
+      /^\/(?:api\/)?health\/?$/.test(request.path) ||
       /^\/(?:api\/)?auth\/password(?:\/|$)/i.test(request.path) ||
       /^\/(?:api\/)?users\/me(?:\/avatar)?\/?$/i.test(request.path) ||
       request.path.startsWith('/public/tracking') ||
@@ -41,7 +33,7 @@ export class AuditInterceptor implements NestInterceptor {
     ) {
       return next.handle();
     }
-    const ipAddress = request.ip || request.connection.remoteAddress;
+    const ipAddress = request.ip || request.socket?.remoteAddress;
     const userAgent = request.get('User-Agent');
     const currentUser: UserRequestType | null = request.currentUser;
 
@@ -50,33 +42,38 @@ export class AuditInterceptor implements NestInterceptor {
 
     return next.handle().pipe(
       tap({
-        next: (responseData) => {
+        next: (result) => {
           const duration = Date.now() - startTime;
           const statusCode = response.statusCode;
+          const authenticated =
+            !currentUser &&
+            /^\/(?:api\/)?auth\/(?:login|signup|oauth)\/?$/.test(endpoint)
+              ? result?.user
+              : undefined;
+          const actor =
+            Number.isSafeInteger(authenticated?.id) &&
+            authenticated.id > 0 &&
+            Number.isSafeInteger(authenticated?.businessId) &&
+            authenticated.businessId > 0
+              ? authenticated
+              : currentUser;
 
           // Only log certain actions (avoid logging every GET request)
           if (this.shouldLogRequest(method, endpoint, statusCode)) {
             this.auditService
               .log({
-                userId: currentUser?.id,
+                userId: actor?.id,
                 action: this.getActionFromRequest(method, endpoint),
                 entityType: this.getEntityTypeFromEndpoint(endpoint),
-                entityId: this.getEntityIdFromEndpoint(endpoint),
+                entityId: this.getEntityIdFromEndpoint(
+                  request.path ?? endpoint,
+                ),
                 description: this.getDescriptionFromRequest(
                   method,
                   endpoint,
                   statusCode,
                 ),
-                metadata: {
-                  requestBody: addressLookup
-                    ? undefined
-                    : this.sanitizeRequestBody(request.body),
-                  responseData: addressLookup
-                    ? undefined
-                    : this.sanitizeResponseData(responseData),
-                  query,
-                  params,
-                },
+                metadata: { outcome: 'success' },
                 ipAddress,
                 userAgent,
                 method,
@@ -84,10 +81,10 @@ export class AuditInterceptor implements NestInterceptor {
                 requestId,
                 duration,
                 statusCode,
-                businessId: currentUser?.id ? undefined : undefined, // Will be set by service
+                businessId: actor?.businessId,
               })
-              .catch((error) => {
-                console.error('Audit logging failed:', error);
+              .catch(() => {
+                console.error('Audit logging failed');
               });
           }
         },
@@ -101,21 +98,9 @@ export class AuditInterceptor implements NestInterceptor {
               userId: currentUser?.id,
               action: this.getActionFromRequest(method, endpoint),
               entityType: this.getEntityTypeFromEndpoint(endpoint),
-              entityId: this.getEntityIdFromEndpoint(endpoint),
+              entityId: this.getEntityIdFromEndpoint(request.path ?? endpoint),
               description: `Failed to ${this.getDescriptionFromRequest(method, endpoint, statusCode)}`,
-              metadata: {
-                requestBody: addressLookup
-                  ? undefined
-                  : this.sanitizeRequestBody(request.body),
-                error: addressLookup
-                  ? { message: 'Address lookup failed' }
-                  : {
-                      message: error.message,
-                      stack: error.stack,
-                    },
-                query,
-                params,
-              },
+              metadata: { outcome: 'failure' },
               ipAddress,
               userAgent,
               method,
@@ -123,9 +108,10 @@ export class AuditInterceptor implements NestInterceptor {
               requestId,
               duration,
               statusCode,
+              businessId: currentUser?.businessId,
             })
-            .catch((auditError) => {
-              console.error('Audit logging failed:', auditError);
+            .catch(() => {
+              console.error('Audit logging failed');
             });
         },
       }),
@@ -243,46 +229,5 @@ export class AuditInterceptor implements NestInterceptor {
     }
 
     return description;
-  }
-
-  private sanitizeRequestBody(body: any): any {
-    if (!body) return undefined;
-
-    const sanitized = { ...body };
-
-    // Remove sensitive fields
-    const sensitiveFields = [
-      'password',
-      'temporaryPassword',
-      'token',
-      'refreshToken',
-      'tokenHash',
-      'token_hash',
-      'apiKey',
-      'secret',
-    ];
-    sensitiveFields.forEach((field) => {
-      if (sanitized[field]) {
-        sanitized[field] = '[REDACTED]';
-      }
-    });
-
-    return sanitized;
-  }
-
-  private sanitizeResponseData(data: any): any {
-    if (!data) return undefined;
-
-    // Limit the size of response data in logs
-    const dataStr = JSON.stringify(data);
-    if (dataStr.length > 5000) {
-      return {
-        message: 'Response data too large for audit log',
-        dataType: typeof data,
-        size: dataStr.length,
-      };
-    }
-
-    return data;
   }
 }
