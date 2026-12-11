@@ -56,7 +56,7 @@ function setup() {
   };
   const prisma = {
     driverProfile: { findFirst: jest.fn().mockResolvedValue({ id: 5 }) },
-    $transaction: jest.fn(async (callback, _options) => callback(tx)),
+    $transaction: jest.fn(async (callback) => callback(tx)),
   };
   const service = new JourneysService(
     prisma as any,
@@ -249,11 +249,12 @@ describe('journey start permissions', () => {
     (type) => expect(allowed(type)).toBe(true),
   );
   it.each([UserType.ParcelCourier, UserType.Member, UserType.Customer])(
-    'allows %s admins to start without granting cancel access',
+    'retains %s admin lifecycle authority while denying ordinary accounts',
     (type) => {
       expect(allowed(type, true)).toBe(true);
       expect(allowed(type)).toBe(false);
-      expect(allowed(type, true, 'cancelJourney')).toBe(false);
+      expect(allowed(type, true, 'cancelJourney')).toBe(true);
+      expect(allowed(type, false, 'cancelJourney')).toBe(false);
     },
   );
 });

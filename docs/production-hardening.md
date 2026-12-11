@@ -1,5 +1,27 @@
 # Production security release
 
+## Courier parcel read and test-suite follow-up
+
+`GET /courier-journeys/:id/parcels` now passes the authenticated business to the
+service. The service rejects missing/invalid scope, checks journey ownership
+before reading parcels, and filters parcel rows and pagination counts by business
+and undeleted status. A caller-supplied `businessId` does not override this endpoint's
+scope. Database errors are no longer converted to a misleading 404 with the raw
+database error as its payload. No schema migration is needed.
+
+The obsolete journey-start assertion has been aligned with the current admin
+lifecycle policy: admins retain start, cancellation, and completion authority
+independently of their base account type. This follow-up does not broaden runtime
+journey permissions. Ordinary courier/customer accounts remain denied.
+
+Generated dependency-free construction tests have been replaced with behavior
+tests for business boundaries, profile eligibility, address defaults, token
+refresh/revocation, pagination, and database lifecycle. HTTP tests also cover the
+courier parcel endpoint's authentication, permissions, scope, and input parsing.
+The full default backend suite passes. The optional report SQL integration test
+still needs an explicitly configured isolated `REPORTS_TEST_DATABASE_URL`; do not
+point test commands at the production database.
+
 This release fixes audit credential persistence and business isolation, adds
 database-backed readiness, and hardens public authentication defaults. Deploy the
 backend before completing the admin-panel launch checklist. It makes no schema

@@ -74,12 +74,14 @@ export class CourierJourneysController {
   @Get('/:courierJourneyId/parcels')
   @Permissions(Permission.COURIER_JOURNEY_READ)
   async findJourneyParcels(
+    @CurrentUser() currentUser: UserRequestType,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Param('courierJourneyId', ParseIntPipe) courierJourneyId: number,
   ): Promise<Pagination<ParcelDto>> {
     return this.courierJourneysService.findParcelsByCourierJourneyId(
       page,
       courierJourneyId,
+      currentUser.businessId,
     );
   }
 

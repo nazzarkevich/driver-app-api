@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 
 import { Pagination } from 'src/dtos/pagination.dto';
 import { ParcelDto } from 'src/parcels/dtos/parcel.dto';
@@ -64,32 +68,19 @@ export class CourierJourneysService extends BaseTenantService {
   async findParcelsByCourierJourneyId(
     page: number,
     courierJourneyId: number,
+    businessId: number,
   ): Promise<Pagination<ParcelDto>> {
-    try {
-      const [parcelsWithPagination, metadata] =
-        await this.prismaService.paginated.parcel
-          .paginate({
-            where: {
-              courierJourneyId,
-            },
-            include: {
-              sender: true,
-              recipient: true,
-            },
-          })
-          .withPages({ page });
-
-      const parcels = parcelsWithPagination.map(
-        (parcel) => new ParcelDto(parcel),
-      );
-
-      return {
-        items: parcels,
-        ...metadata,
-      };
-    } catch (error) {
-      throw new NotFoundException(error);
+    if (!Number.isSafeInteger(businessId) || businessId < 1) {
+      throw new BadRequestException('Business scope is required');
     }
+    await this.findOne(courierJourneyId, businessId);
+    const [rows, metadata] = await this.prismaService.paginated.parcel
+      .paginate({
+        where: { courierJourneyId, businessId, isDeleted: false },
+        include: { sender: true, recipient: true },
+      })
+      .withPages({ page });
+    return { items: rows.map((parcel) => new ParcelDto(parcel)), ...metadata };
   }
 
   async findOne(id: number, businessId: number): Promise<CourierJourneyDto> {
