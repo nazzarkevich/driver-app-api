@@ -83,7 +83,7 @@ export class DeliveryListsService {
       if (
         journey.closedAt ||
         journey.isArchived ||
-        !['Scheduled', 'InTransit'].includes(journey.status)
+        !['Scheduled', 'InTransit', 'Completed'].includes(journey.status)
       )
         throw deliveryConflict();
       const manager =

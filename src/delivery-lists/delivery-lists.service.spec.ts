@@ -103,7 +103,6 @@ describe('shared company delivery lists', () => {
   it.each([
     { closedAt: new Date() },
     { isArchived: true },
-    { status: 'Completed' },
     { status: 'Cancelled' },
   ])('rejects edits when journey is not writable: %o', async (state) => {
     const { service, journey, tx } = setup();
@@ -119,6 +118,68 @@ describe('shared company delivery lists', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
     expect(tx.parcel.updateMany).not.toHaveBeenCalled();
+  });
+  it('allows list creation, metadata edits, parcel regrouping and deletion after journey completion', async () => {
+    const { service, journey, tx } = setup();
+    journey.status = 'Completed';
+    const body = {
+      name: 'Updated list',
+      responsibleUserId: 15,
+      expectedRevision: revision,
+    };
+    await service.save(11, undefined, body, actor);
+    await service.save(11, 21, body, actor);
+    expect(tx.journeyDeliveryList.create).toHaveBeenCalled();
+    expect(tx.journeyDeliveryList.update).toHaveBeenCalledWith({
+      where: { id: 21 },
+      data: { name: 'Updated list', responsibleUserId: 15 },
+    });
+    const version = randomUUID();
+    tx.parcel.findMany.mockResolvedValue([
+      { id: 1, deliveryListId: null, deliveryListMembershipVersion: version },
+    ]);
+    await service.assign(
+      11,
+      { targetListId: 21, parcels: [{ id: 1, membershipVersion: version }] },
+      actor,
+    );
+    expect(tx.parcel.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [1] } },
+      data: { deliveryListId: 21 },
+    });
+    await service.remove(11, 21, revision, actor);
+    expect(tx.journeyDeliveryList.delete).toHaveBeenCalledWith({
+      where: { id: 21 },
+    });
+    expect(journey.status).toBe('Completed');
+    for (const [{ data }] of tx.parcel.updateMany.mock.calls) {
+      expect(Object.keys(data)).toEqual(['deliveryListId']);
+    }
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(4);
+  });
+  it('keeps revision and driver permissions enforced on completed journeys', async () => {
+    const { service, journey, tx } = setup();
+    journey.status = 'Completed';
+    const body = {
+      name: 'After completion',
+      responsibleUserId: null,
+      expectedRevision: revision,
+    };
+    await expect(
+      service.save(11, 21, body, { ...actor, type: 'InternationalDriver' }),
+    ).resolves.toHaveProperty('id', 21);
+    tx.journeyDeliveryList.update.mockClear();
+    await expect(
+      service.save(11, 21, body, {
+        ...actor,
+        type: 'InternationalDriver',
+        id: 8,
+      }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.save(11, 21, { ...body, expectedRevision: randomUUID() }, actor),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.journeyDeliveryList.update).not.toHaveBeenCalled();
   });
   it('allows assigned drivers but rejects an unassigned driver', async () => {
     const { service } = setup();

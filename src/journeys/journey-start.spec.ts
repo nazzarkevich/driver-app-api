@@ -160,22 +160,93 @@ describe('journey start', () => {
           isDamaged: false,
         },
       ],
-      'JOURNEY_PARCELS_NOT_READY',
     ],
-    [
-      [{ id: 1, deliveryStatus: DeliveryStatus.PickedUp, isDamaged: true }],
-      'JOURNEY_PARCELS_NOT_READY',
-    ],
-  ])('rejects unready parcels with code %s', async (parcels, code) => {
+    [[{ id: 1, deliveryStatus: DeliveryStatus.PickedUp, isDamaged: true }]],
+  ])('allows departure despite unready or damaged parcels', async (parcels) => {
     const { service, tx } = setup();
     tx.parcel.findMany.mockResolvedValue(parcels as any);
-    const error = await service
-      .startJourney(11, body, user)
-      .catch((failure) => failure);
-    expect(error).toBeInstanceOf(ConflictException);
-    expect(error.getResponse()).toMatchObject({ code });
-    expect(tx.parcel.updateMany).not.toHaveBeenCalled();
+    tx.parcel.updateMany.mockResolvedValue({
+      count: parcels.filter((p) => p.deliveryStatus === DeliveryStatus.PickedUp)
+        .length,
+    });
+    await expect(service.startJourney(11, body, user)).resolves.toBeDefined();
+    expect(tx.journey.updateMany).toHaveBeenCalled();
+    if (parcels[0].deliveryStatus === DeliveryStatus.AwaitingPickup) {
+      expect(tx.parcel.updateMany).not.toHaveBeenCalled();
+      expect(tx.parcelStatusTransition.createMany).not.toHaveBeenCalled();
+    } else {
+      expect(tx.parcelStatusTransition.createMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: [
+            expect.objectContaining({
+              parcelId: 1,
+              fromStatus: DeliveryStatus.PickedUp,
+              toStatus: DeliveryStatus.InTransit,
+            }),
+          ],
+        }),
+      );
+    }
   });
+  it('only transitions collected parcels in a mixed manifest, preserving other stages and damage flags', async () => {
+    const { service, tx } = setup();
+    const parcels = Object.values(DeliveryStatus).map(
+      (deliveryStatus, index) => ({
+        id: index + 1,
+        deliveryStatus,
+        isDamaged: true,
+      }),
+    );
+    tx.parcel.findMany.mockResolvedValue(parcels);
+    await service.startJourney(11, body, user);
+    const transitions =
+      tx.parcelStatusTransition.createMany.mock.calls[0][0].data;
+    expect(transitions.map((p) => p.fromStatus)).toEqual([
+      DeliveryStatus.PickedUp,
+      DeliveryStatus.AtOriginWarehouse,
+    ]);
+    expect(tx.parcel.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          businessId: 3,
+          journeyId: 11,
+          isDeleted: false,
+          deliveryStatus: {
+            in: [DeliveryStatus.PickedUp, DeliveryStatus.AtOriginWarehouse],
+          },
+        }),
+        data: { deliveryStatus: DeliveryStatus.InTransit },
+      }),
+    );
+    expect(
+      tx.auditLog.createMany.mock.calls[0][0].data.map((p) =>
+        Number(p.entityId),
+      ),
+    ).toEqual(transitions.map((p) => p.parcelId));
+    expect(parcels.every((p) => p.isDamaged)).toBe(true);
+  });
+
+  it.each([
+    DeliveryStatus.InTransit,
+    DeliveryStatus.AtDestinationWarehouse,
+    DeliveryStatus.AtNovaPostWarehouse,
+    DeliveryStatus.Delivered,
+    DeliveryStatus.Cancelled,
+    DeliveryStatus.Returned,
+    DeliveryStatus.Lost,
+  ])(
+    'does not rewrite parcel status %s when starting',
+    async (deliveryStatus) => {
+      const { service, tx } = setup();
+      tx.parcel.findMany.mockResolvedValue([
+        { id: 1, deliveryStatus, isDamaged: true },
+      ]);
+      await expect(service.startJourney(11, body, user)).resolves.toBeDefined();
+      expect(tx.parcel.updateMany).not.toHaveBeenCalled();
+      expect(tx.journey.updateMany).toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { parcels: [] },
     {

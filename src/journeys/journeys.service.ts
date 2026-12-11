@@ -705,12 +705,6 @@ export class JourneysService extends BaseTenantService {
       DeliveryStatus.PickedUp,
       DeliveryStatus.AtOriginWarehouse,
     ];
-    const terminalStatuses: DeliveryStatus[] = [
-      DeliveryStatus.Delivered,
-      DeliveryStatus.Cancelled,
-      DeliveryStatus.Returned,
-      DeliveryStatus.Lost,
-    ];
 
     await this.prismaService.$transaction(
       async (tx) => {
@@ -743,24 +737,13 @@ export class JourneysService extends BaseTenantService {
           },
           select: { id: true, deliveryStatus: true, isDamaged: true },
         });
-        const active = parcels.filter(
-          (parcel) => !terminalStatuses.includes(parcel.deliveryStatus),
+        const ready = parcels.filter((parcel) =>
+          readyStatuses.includes(parcel.deliveryStatus),
         );
-        const blockers = active.filter(
-          (parcel) =>
-            parcel.isDamaged || !readyStatuses.includes(parcel.deliveryStatus),
-        );
-        if (blockers.length > 0) {
-          throw new ConflictException({
-            code: 'JOURNEY_PARCELS_NOT_READY',
-            message: 'Journey contains parcels that are not ready',
-            parcelIds: blockers.map(({ id: parcelId }) => parcelId),
-          });
-        }
 
         const batchId = randomUUID();
         const actualDepartureAt = new Date();
-        if (active.length > 0) {
+        if (ready.length > 0) {
           const updatedParcels = await tx.parcel.updateMany({
             where: {
               journeyId: id,
@@ -770,13 +753,13 @@ export class JourneysService extends BaseTenantService {
             },
             data: { deliveryStatus: DeliveryStatus.InTransit },
           });
-          if (updatedParcels.count !== active.length) {
+          if (updatedParcels.count !== ready.length) {
             throw new ConflictException(
               'Journey manifest changed while starting the journey',
             );
           }
           await tx.parcelStatusTransition.createMany({
-            data: active.map((parcel) => ({
+            data: ready.map((parcel) => ({
               parcelId: parcel.id,
               businessId: currentUser.businessId,
               journeyId: id,
@@ -788,7 +771,7 @@ export class JourneysService extends BaseTenantService {
           });
           await this.createParcelJourneyEvents(
             tx,
-            active,
+            ready,
             currentUser,
             id,
             batchId,
