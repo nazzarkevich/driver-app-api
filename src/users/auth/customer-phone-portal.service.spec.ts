@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { constants, generateKeyPairSync, sign } from 'node:crypto';
 import { Webhook } from 'standardwebhooks';
 import {
@@ -241,6 +242,40 @@ describe('customer phone portal', () => {
       status: 403,
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('logs the provider status and error code without logging the provider payload', async () => {
+    const warning = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => {});
+    try {
+      const requestId = '3d19215e-2991-4a05-a41a-527314e6ff6a';
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          code: 'custom_code_not_allowed',
+          request_id: requestId,
+          message: 'upstream message containing phone and OTP',
+          phone,
+          code_value: '123456',
+        }),
+      });
+      const { raw, headers } = webhook();
+      await expect(service.sendHook(raw, headers)).rejects.toMatchObject({
+        status: 503,
+      });
+      expect(warning).toHaveBeenCalledWith({
+        event: 'Prelude customer phone delivery request failed',
+        country: 'GB',
+        httpStatus: 403,
+        reason: 'custom_code_not_allowed',
+        requestId,
+      });
+      expect(challenge.deliveredAt).toBeUndefined();
+    } finally {
+      warning.mockRestore();
+    }
   });
 
   it('rejects a UK delivery response that includes Viber', async () => {

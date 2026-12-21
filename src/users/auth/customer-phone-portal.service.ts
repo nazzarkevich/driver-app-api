@@ -41,6 +41,43 @@ const channels = {
 const challengeIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const allowedChannels = (phone: string) =>
   channels[phone.startsWith('+44') ? 'GB' : 'UA'];
+const preludeChannels = new Set([
+  'rcs',
+  'silent',
+  'sms',
+  'telegram',
+  'viber',
+  'voice',
+  'whatsapp',
+  'zalo',
+]);
+const preludeErrorCodes = new Set([
+  'app_not_found',
+  'blocked',
+  'channel_not_enabled_in_region',
+  'custom_code_not_allowed',
+  'feature_gated',
+  'insufficient_balance',
+  'invalid_api_key',
+  'invalid_bearer_token',
+  'invalid_callback_url',
+  'invalid_custom_code',
+  'invalid_line_type',
+  'invalid_phone_number',
+  'network_not_allowed',
+  'too_many_attempts',
+  'unsupported_country',
+]);
+const preludeBlockReasons = new Set([
+  'expired_signature',
+  'in_block_list',
+  'invalid_phone_line',
+  'invalid_phone_number',
+  'invalid_signature',
+  'repeated_attempts',
+  'suspicious',
+]);
+
 const serviceUnavailable = () =>
   new ServiceUnavailableException('Phone verification is unavailable');
 const rejectedCode = () =>
@@ -275,9 +312,18 @@ export class CustomerPhonePortalService {
     const callbackUrl = process.env.CUSTOMER_PHONE_PRELUDE_WEBHOOK_PUBLIC_KEY
       ? process.env.CUSTOMER_PHONE_PRELUDE_CALLBACK_URL
       : undefined;
-    let preludeRequestId: string | null = null;
+    const signal = AbortSignal.timeout(3500);
+    const country = phone.countryCode === '+44' ? 'GB' : 'UA';
+    let response: Response;
+    let result: {
+      status?: string;
+      code?: string;
+      reason?: string;
+      request_id?: string;
+      channels?: string[];
+    };
     try {
-      const response = await fetch('https://api.prelude.dev/v2/verification', {
+      response = await fetch('https://api.prelude.dev/v2/verification', {
         method: 'POST',
         headers: {
           Authorization: 'Bearer ' + preludeToken,
@@ -292,28 +338,95 @@ export class CustomerPhonePortalService {
             callback_url: callbackUrl,
           },
         }),
-        signal: AbortSignal.timeout(3500),
+        signal,
       });
-      const result = await response.json();
-      const allowed = allowedChannels(phone.e164);
-      if (
-        !response.ok ||
-        !['success', 'retry', 'challenged'].includes(result.status) ||
-        (Array.isArray(result.channels) &&
-          result.channels.some((channel) => !allowed.includes(channel)))
-      )
-        throw serviceUnavailable();
-      if (callbackUrl && typeof result.request_id === 'string')
-        preludeRequestId = result.request_id;
+      result = await response.json();
     } catch {
-      this.logger.warn('Prelude customer phone delivery request failed');
-      throw serviceUnavailable();
+      this.failPreludeDelivery({
+        country,
+        reason: signal.aborted
+          ? 'timeout'
+          : response
+            ? 'invalid_response'
+            : 'network_error',
+        httpStatus: response?.status,
+      });
     }
+
+    const httpStatus = response.status;
+    const requestId =
+      typeof result?.request_id === 'string' &&
+      challengeIdPattern.test(result.request_id)
+        ? result.request_id
+        : undefined;
+    if (!response.ok) {
+      this.failPreludeDelivery({
+        country,
+        httpStatus,
+        requestId,
+        reason: preludeErrorCodes.has(result?.code)
+          ? result.code
+          : 'http_error',
+      });
+    }
+    if (!['success', 'retry', 'challenged'].includes(result?.status)) {
+      const status = ['blocked', 'shadow_blocked'].includes(result?.status)
+        ? result.status
+        : 'unexpected_status';
+      this.failPreludeDelivery({
+        country,
+        httpStatus,
+        requestId,
+        reason: status,
+        blockReason: preludeBlockReasons.has(result?.reason)
+          ? result.reason
+          : undefined,
+      });
+    }
+    const unexpectedChannels = Array.isArray(result.channels)
+      ? result.channels.filter(
+          (channel) => !allowedChannels(phone.e164).includes(channel),
+        )
+      : [];
+    if (unexpectedChannels.length) {
+      this.failPreludeDelivery({
+        country,
+        httpStatus,
+        requestId,
+        reason: 'unexpected_channels',
+        channels: [
+          ...new Set(
+            unexpectedChannels.map((channel) =>
+              preludeChannels.has(channel) ? channel : 'unknown',
+            ),
+          ),
+        ],
+      });
+    }
+    const preludeRequestId =
+      callbackUrl && typeof result.request_id === 'string'
+        ? result.request_id
+        : null;
     await this.prisma.customerPhoneChallenge.update({
       where: { id: challenge.id },
       data: { deliveredAt: new Date(), preludeRequestId },
     });
     return {};
+  }
+
+  private failPreludeDelivery(details: {
+    country: 'GB' | 'UA';
+    reason: string;
+    httpStatus?: number;
+    requestId?: string;
+    blockReason?: string;
+    channels?: string[];
+  }): never {
+    this.logger.warn({
+      event: 'Prelude customer phone delivery request failed',
+      ...details,
+    });
+    throw serviceUnavailable();
   }
 
   async deliveryStatus(id: unknown) {

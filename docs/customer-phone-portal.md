@@ -23,3 +23,6 @@ Use controlled staging numbers and isolate eligible routes in Prelude to exercis
 For a customer with parcel history, support verifies ownership through its existing process. A super admin calls `POST /auth/customer/phone/link-approval/:profileId` with `country` (`GB` or `UA`), `phone` and a written `reason`. The approval is audited, expires after 24 hours and applies once. The customer requests a new code after approval.
 
 At launch, watch Prelude delivery status by market and channel. Use the API's send accepted, send failed and code verified log events to monitor send volume and verification completion. Those events carry no phone numbers, codes or session tokens.
+
+
+If both `send-sms-hook` and `start` return 503, check the structured Prelude warning in the API logs. `custom_code_not_allowed` requires Prelude to enable custom codes for the application. `invalid_api_key` or `invalid_bearer_token` points to the Railway API token. `unexpected_channels` means Prelude returned a route outside the configured country list. The warning includes the provider HTTP status and request ID when available. [Prelude error codes](https://docs.prelude.so/introduction/errors)
