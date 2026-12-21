@@ -1,5 +1,8 @@
 import { Prisma } from '@prisma/client';
-import { registerVerifiedCustomer } from './customer-registration';
+import {
+  registerCustomerAccount,
+  registerVerifiedCustomer,
+} from './customer-registration';
 import { AuthService } from './auth.service';
 
 const queryText = (query: any) =>
@@ -278,6 +281,91 @@ describe('verified customer self-registration', () => {
     expect(tx.business.findUnique).toHaveBeenCalledWith({
       where: { id: 3 },
       select: { isActive: true },
+    });
+  });
+  describe('phone portal registration', () => {
+    const mobile = {
+      countryCode: '+380' as const,
+      number: '671234567',
+      e164: '+380671234567',
+    };
+    const challengeCreatedAt = new Date();
+    const registerPhone = (lookupOnly: boolean) =>
+      registerCustomerAccount(
+        prisma,
+        { firstName: 'Олена', lastName: 'Коваль' },
+        'identity',
+        3,
+        mobile,
+        null,
+        { challengeCreatedAt, lookupOnly },
+      );
+
+    beforeEach(() => {
+      tx.parcel = { findFirst: jest.fn().mockResolvedValue(null) };
+      tx.customerPhoneLinkApproval = {
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      };
+      tx.auditLog = { create: jest.fn() };
+    });
+
+    it('prompts for names before creating a new phone-only account', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+      await expect(registerPhone(true)).resolves.toBeNull();
+      expect(tx.user.create).not.toHaveBeenCalled();
+      await expect(registerPhone(false)).resolves.toMatchObject({
+        email: null,
+        firstName: 'Олена',
+        lastName: 'Коваль',
+        customerProfileId: 302,
+      });
+      expect(tx.user.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('automatically links one active unlinked customer without parcel history', async () => {
+      await expect(registerPhone(true)).resolves.toMatchObject({
+        customerProfileId: 301,
+      });
+      expect(tx.customerPhoneLinkApproval.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('requires a fresh code after support approval for a record with parcel history', async () => {
+      tx.parcel.findFirst.mockResolvedValue({ id: 1 });
+      await expect(registerPhone(true)).rejects.toMatchObject({ status: 409 });
+      expect(tx.user.create).not.toHaveBeenCalled();
+      expect(tx.customerPhoneLinkApproval.deleteMany).toHaveBeenCalledWith({
+        where: {
+          customerProfileId: 301,
+          phone: mobile.e164,
+          approvedAt: { lt: challengeCreatedAt },
+          expiresAt: { gt: expect.any(Date) },
+        },
+      });
+      tx.customerPhoneLinkApproval.deleteMany.mockResolvedValueOnce({
+        count: 1,
+      });
+      await expect(registerPhone(true)).resolves.toMatchObject({
+        customerProfileId: 301,
+      });
+      expect(tx.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'UPDATE',
+          entityId: '301',
+        }),
+      });
+    });
+
+    it('retries a concurrent registration and returns the account created by the winner', async () => {
+      tx.$queryRaw.mockResolvedValue([{ id: 301 }]);
+      tx.authProfile.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ user: account });
+      tx.user.create.mockRejectedValueOnce({ code: 'P2002' });
+      await expect(registerPhone(false)).resolves.toMatchObject({
+        id: account.id,
+      });
+      expect(tx.user.create).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     });
   });
 });

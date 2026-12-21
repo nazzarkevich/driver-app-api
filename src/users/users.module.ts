@@ -1,3 +1,6 @@
+import { BusinessesModule } from 'src/businesses/businesses.module';
+import { CustomerPhonePortalController } from './auth/customer-phone-portal.controller';
+import { CustomerPhonePortalService } from './auth/customer-phone-portal.service';
 import { AuthRateLimitGuard } from './auth/auth-rate-limit.guard';
 import { PasswordRecoveryService } from './auth/password-recovery.service';
 import { PasswordRecoveryRateLimitGuard } from './auth/password-recovery-rate-limit.guard';
@@ -14,10 +17,17 @@ import { AuthProfilesModule } from './auth-profiles/auth-profiles.module';
 import { SupabaseModule } from 'src/supabase/supabase.module';
 
 @Module({
-  imports: [PrismaModule, EmailModule, AuthProfilesModule, SupabaseModule],
-  controllers: [UsersController, AuthController],
+  imports: [
+    PrismaModule,
+    EmailModule,
+    AuthProfilesModule,
+    SupabaseModule,
+    BusinessesModule,
+  ],
+  controllers: [UsersController, AuthController, CustomerPhonePortalController],
   providers: [
     UsersService,
+    CustomerPhonePortalService,
     AccountDetailsUpdater,
     UserAvatarService,
     RegistrationRateLimitGuard,

@@ -46,7 +46,7 @@ export class AccountDetailsUpdater {
     if (
       result.error ||
       !identity ||
-      identity.email?.trim().toLowerCase() !== user.email.trim().toLowerCase()
+      identity.email?.trim().toLowerCase() !== user.email?.trim().toLowerCase()
     )
       throw new ConflictException({
         code: 'STAFF_AUTH_MISSING',

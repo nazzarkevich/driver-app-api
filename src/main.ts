@@ -27,8 +27,21 @@ async function bootstrap() {
   //   cert: fs.readFileSync('./fullchain.pem'),
   // };
   // const app = await NestFactory.create(AppModule, { httpsOptions });
-  const app = await NestFactory.create(AppModule);
-  app.enableCors(createCorsOptions(process.env.CORS_ALLOWED_ORIGINS));
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const defaultCors = createCorsOptions(process.env.CORS_ALLOWED_ORIGINS);
+  const portalOrigin = process.env.CUSTOMER_PHONE_PORTAL_ORIGIN;
+  app.enableCors((request: Request, callback) => {
+    const portalRoute =
+      /^\/auth\/customer\/phone\/(start|verify|register|session|refresh|sign-out|delivery-status)\/?$/.test(
+        request.path,
+      );
+    callback(
+      null,
+      portalRoute && portalOrigin
+        ? { ...createCorsOptions(portalOrigin), credentials: true }
+        : defaultCors,
+    );
+  });
   const loggerInstance = app.get(Logger);
   const trustProxy = process.env.TRUST_PROXY;
   if (trustProxy) {

@@ -50,6 +50,9 @@ importers:
       cross-env:
         specifier: ^7.0.3
         version: 7.0.3
+      libphonenumber-js:
+        specifier: 1.13.18
+        version: 1.13.18
       pdfkit:
         specifier: ^0.17.2
         version: 0.17.2
@@ -71,6 +74,9 @@ importers:
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@20.19.43)
+      standardwebhooks:
+        specifier: 1.1.1
+        version: 1.1.1
       uuid:
         specifier: ^11.1.0
         version: 11.1.1

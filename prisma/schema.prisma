@@ -13,7 +13,7 @@ model User {
 
   firstName String?
   lastName  String?
-  email     String
+  email     String?
 
   type                UserType            @default(Member)
   isBlocked           Boolean             @default(false)
@@ -221,6 +221,7 @@ model CustomerProfile {
   user                 User?
   notes                CustomerNote[]
   notificationConsents CustomerNotificationConsentEvent[]
+  phoneLinkApproval    CustomerPhoneLinkApproval?
 
   @@index([businessId])
   @@index([email])
@@ -1133,4 +1134,48 @@ model JourneyDeliveryList {
 
   @@unique([id, journeyId, businessId])
   @@index([businessId, journeyId, createdAt, id], map: "delivery_list_order_idx")
+}
+
+model CustomerPhoneChallenge {
+  id               String   @id @default(uuid()) @db.Uuid
+  phone            String
+  createdAt        DateTime @default(now())
+  expiresAt        DateTime
+  webhookId        String?  @unique
+  identityId       String?
+  codeDigest       String?
+  deliveredAt      DateTime?
+  preludeRequestId String?
+  consumedAt       DateTime?
+  enrollmentDigest String?  @unique
+  enrollmentUntil  DateTime?
+
+  @@index([phone, createdAt])
+  @@index([expiresAt])
+}
+
+model CustomerPhoneRateEvent {
+  id        BigInt   @id @default(autoincrement())
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+  @@index([createdAt])
+}
+
+model CustomerPhoneLinkApproval {
+  customerProfileId Int @id
+  phone             String
+  approvedAt        DateTime
+  expiresAt         DateTime
+  customerProfile   CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Cascade)
+}
+
+
+model CustomerPhoneDeliveryAttempt {
+  requestId   String   @id
+  channel     String
+  attemptedAt DateTime
+
+  @@index([attemptedAt])
 }

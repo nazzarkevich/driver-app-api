@@ -25,8 +25,9 @@ export class UserDto {
   @ApiProperty({
     example: 'john@gmail.com',
     description: 'Users email address',
+    nullable: true,
   })
-  email: string;
+  email: string | null;
 
   @ApiProperty({
     example: 'John',

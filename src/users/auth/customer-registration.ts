@@ -15,7 +15,7 @@ import {
   normalizeVerifiedCustomerPhone,
 } from './customer-phone';
 
-const unavailable = () =>
+export const customerRegistrationUnavailable = () =>
   new ConflictException({
     code: 'CUSTOMER_REGISTRATION_UNAVAILABLE',
     message: 'Account registration requires administrator assistance',
@@ -25,7 +25,7 @@ const linked = () =>
     code: 'CUSTOMER_ACCOUNT_ALREADY_LINKED',
     message: 'Use the existing account or contact an administrator',
   });
-function assertAvailableUser(user: any, businessId: number) {
+export function assertAvailableUser(user: any, businessId: number) {
   if (
     user.businessId !== businessId ||
     user.isDeleted ||
@@ -34,7 +34,7 @@ function assertAvailableUser(user: any, businessId: number) {
     user.isAdmin ||
     user.isSuperAdmin
   )
-    throw unavailable();
+    throw customerRegistrationUnavailable();
 }
 
 export async function registerVerifiedCustomer(
@@ -77,6 +77,26 @@ export async function registerVerifiedCustomer(
       message: 'Login email must match the authenticated identity',
     });
 
+  const user = await registerCustomerAccount(
+    prisma,
+    dto,
+    identityId,
+    businessId,
+    phone,
+    email,
+  );
+  return { user };
+}
+
+export async function registerCustomerAccount(
+  prisma: PrismaService,
+  dto: { firstName?: string; lastName?: string },
+  identityId: string,
+  businessId: number,
+  phone: ReturnType<typeof normalizeCustomerPhone>,
+  email: string | null,
+  portal?: { challengeCreatedAt: Date; lookupOnly: boolean },
+): Promise<UserDto | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const user = await prisma.$transaction(
@@ -86,7 +106,7 @@ export async function registerVerifiedCustomer(
             where: { id: businessId },
             select: { isActive: true },
           });
-          if (!business?.isActive) throw unavailable();
+          if (!business?.isActive) throw customerRegistrationUnavailable();
           const auth = await tx.authProfile.findUnique({
             where: {
               provider_providerId: {
@@ -108,14 +128,21 @@ export async function registerVerifiedCustomer(
                   isDeleted: false,
                 },
               });
-              if (!profile) throw unavailable();
+              if (!profile) throw customerRegistrationUnavailable();
+              if (portal) {
+                const matches = await tx.$queryRaw<{ id: number }[]>(
+                  customerPhoneMatchesSql(phone, businessId),
+                );
+                if (matches.length !== 1 || matches[0].id !== profile.id)
+                  throw customerRegistrationUnavailable();
+              }
               return existing;
             }
           }
           const matches = await tx.$queryRaw<{ id: number }[]>(
             customerPhoneMatchesSql(phone, businessId),
           );
-          if (matches.length > 1) throw unavailable();
+          if (matches.length > 1) throw customerRegistrationUnavailable();
           let profile = matches.length
             ? await tx.customerProfile.findFirst({
                 where: { id: matches[0].id, businessId },
@@ -126,9 +153,39 @@ export async function registerVerifiedCustomer(
             matches.length &&
             (!profile || profile.isDeleted || !profile.isActive)
           )
-            throw unavailable();
+            throw customerRegistrationUnavailable();
           if (profile?.user) throw linked();
+          if (portal && !profile && portal.lookupOnly) return null;
+          if (portal && profile) {
+            const history = await tx.parcel.findFirst({
+              where: {
+                OR: [{ senderId: profile.id }, { recipientId: profile.id }],
+              },
+              select: { id: true },
+            });
+            if (history) {
+              const approval = await tx.customerPhoneLinkApproval.deleteMany({
+                where: {
+                  customerProfileId: profile.id,
+                  phone: phone.e164,
+                  approvedAt: { lt: portal.challengeCreatedAt },
+                  expiresAt: { gt: new Date() },
+                },
+              });
+              if (approval.count !== 1) throw customerRegistrationUnavailable();
+              await tx.auditLog.create({
+                data: {
+                  action: 'UPDATE',
+                  entityType: 'CustomerProfile',
+                  entityId: String(profile.id),
+                  description: 'Approved phone account link completed',
+                  businessId,
+                },
+              });
+            }
+          }
           if (
+            email &&
             !existing &&
             (await tx.user.findFirst({
               where: { email: { equals: email, mode: 'insensitive' } },
@@ -170,7 +227,7 @@ export async function registerVerifiedCustomer(
               },
               data: { customerProfileId: profile.id },
             });
-            if (changed.count !== 1) throw unavailable();
+            if (changed.count !== 1) throw customerRegistrationUnavailable();
             return { ...existing, customerProfileId: profile.id };
           }
           const account = await tx.user.create({
@@ -199,14 +256,14 @@ export async function registerVerifiedCustomer(
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
-      return { user: new UserDto(user) };
+      return user ? new UserDto(user) : null;
     } catch (error) {
       if (['P2002', 'P2034'].includes(error?.code)) {
         if (attempt < 2) continue;
-        throw unavailable();
+        throw customerRegistrationUnavailable();
       }
       throw error;
     }
   }
-  throw unavailable();
+  throw customerRegistrationUnavailable();
 }

@@ -1,0 +1,641 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { AuthProvider, Prisma, UserType } from '@prisma/client';
+import type { Session, User } from '@supabase/supabase-js';
+import {
+  constants,
+  createHash,
+  createHmac,
+  timingSafeEqual,
+  verify as verifySignature,
+} from 'node:crypto';
+import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
+import { Webhook } from 'standardwebhooks';
+import { BusinessesService } from 'src/businesses/businesses.service';
+import { PrismaService } from 'src/prisma/prisma.service';
+import { SupabaseService } from 'src/supabase/supabase.service';
+import {
+  customerPhoneMatchesSql,
+  normalizeCustomerPhone,
+} from './customer-phone';
+import {
+  customerRegistrationUnavailable,
+  registerCustomerAccount,
+} from './customer-registration';
+
+const minute = 60_000;
+const otpLifetime = 5 * minute;
+const hookWindow = 20_000;
+const rateWindow = 15 * minute;
+const channels = {
+  GB: ['whatsapp', 'telegram', 'sms'],
+  UA: ['whatsapp', 'viber', 'telegram', 'sms'],
+};
+const challengeIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const allowedChannels = (phone: string) =>
+  channels[phone.startsWith('+44') ? 'GB' : 'UA'];
+const serviceUnavailable = () =>
+  new ServiceUnavailableException('Phone verification is unavailable');
+const rejectedCode = () =>
+  new UnauthorizedException({
+    code: 'CUSTOMER_PHONE_CODE_INVALID',
+    message: 'The code is incorrect or has expired',
+  });
+const digest = (value: string) =>
+  createHash('sha256').update(value).digest('hex');
+
+export function portalMobile(country: unknown, phone: unknown) {
+  if (
+    (country !== 'GB' && country !== 'UA') ||
+    typeof phone !== 'string' ||
+    phone.length > 40
+  )
+    throw new BadRequestException('Enter a UK or Ukrainian mobile number');
+  const normalized = normalizeCustomerPhone(
+    country === 'GB' ? '+44' : '+380',
+    phone,
+  );
+  const parsed = parsePhoneNumberFromString(normalized.e164);
+  if (
+    parsed?.country !== country ||
+    !parsed.isValid() ||
+    parsed.getType() !== 'MOBILE'
+  )
+    throw new BadRequestException('Enter a UK or Ukrainian mobile number');
+  return normalized;
+}
+
+function verifiedMobile(value: string) {
+  const phone = value?.startsWith('+') ? value : '+' + value;
+  return portalMobile(phone.startsWith('+44') ? 'GB' : 'UA', phone);
+}
+
+@Injectable()
+export class CustomerPhonePortalService {
+  private readonly logger = new Logger(CustomerPhonePortalService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly supabase: SupabaseService,
+    private readonly businesses: BusinessesService,
+  ) {}
+
+  private configuration() {
+    const secret = process.env.CUSTOMER_PHONE_SMS_HOOK_SECRET?.replace(
+      /^v1,whsec_/,
+      '',
+    );
+    const preludeToken = process.env.CUSTOMER_PHONE_PRELUDE_TOKEN;
+    if (!secret || !preludeToken) throw serviceUnavailable();
+    return { secret, preludeToken };
+  }
+
+  private codeDigest(challengeId: string, code: string) {
+    return createHmac(
+      'sha256',
+      Buffer.from(this.configuration().secret, 'base64'),
+    )
+      .update(challengeId + ':' + code)
+      .digest();
+  }
+
+  private async lock(tx: Prisma.TransactionClient, key: string) {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 1))::text`;
+  }
+
+  private async rateLimit(
+    tx: Prisma.TransactionClient,
+    action: 'send' | 'verify',
+    phone: string,
+    ip: string,
+    now: Date,
+  ) {
+    const limits = action === 'send' ? [5, 25] : [10, 60];
+    const keys = [
+      action + ':phone:' + digest(phone),
+      action + ':ip:' + digest(ip),
+    ];
+    for (const [index, key] of keys.entries()) {
+      await this.lock(tx, key);
+      const count = await tx.customerPhoneRateEvent.count({
+        where: { key, createdAt: { gt: new Date(now.getTime() - rateWindow) } },
+      });
+      if (count >= limits[index])
+        throw new HttpException('Too many attempts', 429);
+    }
+    await tx.customerPhoneRateEvent.createMany({
+      data: keys.map((key) => ({ key, createdAt: now })),
+    });
+  }
+
+  async start(country: unknown, input: unknown, ip: string) {
+    this.configuration();
+    const phone = portalMobile(country, input);
+    const challenge = await this.prisma.$transaction(async (tx) => {
+      await this.lock(tx, 'challenge:' + phone.e164);
+      const now = new Date();
+      const recent = await tx.customerPhoneChallenge.findFirst({
+        where: {
+          phone: phone.e164,
+          createdAt: { gt: new Date(now.getTime() - minute) },
+        },
+        select: { id: true },
+      });
+      if (recent)
+        throw new HttpException('Wait before requesting another code', 429);
+      await this.rateLimit(tx, 'send', phone.e164, ip, now);
+      await tx.customerPhoneChallenge.updateMany({
+        where: { phone: phone.e164, consumedAt: null },
+        data: { consumedAt: now, codeDigest: null },
+      });
+      return tx.customerPhoneChallenge.create({
+        data: {
+          phone: phone.e164,
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + otpLifetime),
+        },
+      });
+    });
+
+    let deliveryTracking = false;
+    try {
+      const { error } = await this.supabase
+        .createAuthClient()
+        .auth.signInWithOtp({
+          phone: phone.e164,
+          options: { shouldCreateUser: true, channel: 'sms' },
+        });
+      if (error) throw serviceUnavailable();
+      const sent = await this.prisma.customerPhoneChallenge.findUnique({
+        where: { id: challenge.id },
+        select: { deliveredAt: true, preludeRequestId: true },
+      });
+      if (!sent?.deliveredAt) throw serviceUnavailable();
+      deliveryTracking = !!sent.preludeRequestId;
+    } catch {
+      this.logger.warn('Customer phone send failed');
+      throw serviceUnavailable();
+    }
+
+    this.logger.log('Customer phone send accepted');
+    return {
+      challengeId: challenge.id,
+      deliveryTracking,
+      maskedPhone: phone.countryCode + ' •••• ' + phone.number.slice(-4),
+      expiresIn: otpLifetime / 1000,
+      resendAfter: minute / 1000,
+    };
+  }
+
+  async sendHook(
+    raw: Buffer,
+    headers: Record<string, string | string[] | undefined>,
+  ) {
+    const { secret, preludeToken } = this.configuration();
+    const webhookId = headers['webhook-id'];
+    const timestamp = headers['webhook-timestamp'];
+    const signature = headers['webhook-signature'];
+    if (
+      !raw ||
+      typeof webhookId !== 'string' ||
+      typeof timestamp !== 'string' ||
+      typeof signature !== 'string'
+    )
+      throw new UnauthorizedException();
+    let payload: {
+      user?: { id?: string; phone?: string };
+      sms?: { otp?: string };
+    };
+    try {
+      payload = new Webhook(secret).verify(raw, {
+        'webhook-id': webhookId,
+        'webhook-timestamp': timestamp,
+        'webhook-signature': signature,
+      }) as typeof payload;
+    } catch {
+      throw new UnauthorizedException();
+    }
+    const identityId = payload?.user?.id;
+    const otp = payload?.sms?.otp;
+    if (
+      typeof identityId !== 'string' ||
+      typeof otp !== 'string' ||
+      !/^\d{6}$/.test(otp)
+    )
+      throw new BadRequestException('Invalid SMS hook payload');
+    const phone = verifiedMobile(payload.user.phone);
+    const auth = await this.prisma.authProfile.findUnique({
+      where: {
+        provider_providerId: {
+          provider: AuthProvider.Supabase,
+          providerId: identityId,
+        },
+      },
+      include: { user: true },
+    });
+    if (
+      auth &&
+      (auth.user.type !== UserType.Customer ||
+        auth.user.isAdmin ||
+        auth.user.isSuperAdmin)
+    )
+      throw new ForbiddenException();
+
+    const challenge = await this.prisma.$transaction(async (tx) => {
+      await this.lock(tx, 'challenge:' + phone.e164);
+      if (await tx.customerPhoneChallenge.findUnique({ where: { webhookId } }))
+        throw new ForbiddenException();
+      const pending = await tx.customerPhoneChallenge.findFirst({
+        where: {
+          phone: phone.e164,
+          webhookId: null,
+          consumedAt: null,
+          createdAt: { gt: new Date(Date.now() - hookWindow) },
+        },
+      });
+      if (!pending) throw new ForbiddenException();
+      await tx.customerPhoneChallenge.update({
+        where: { id: pending.id },
+        data: {
+          webhookId,
+          identityId,
+          codeDigest: this.codeDigest(pending.id, otp).toString('hex'),
+        },
+      });
+      return pending;
+    });
+
+    const callbackUrl = process.env.CUSTOMER_PHONE_PRELUDE_WEBHOOK_PUBLIC_KEY
+      ? process.env.CUSTOMER_PHONE_PRELUDE_CALLBACK_URL
+      : undefined;
+    let preludeRequestId: string | null = null;
+    try {
+      const response = await fetch('https://api.prelude.dev/v2/verification', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + preludeToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          target: { type: 'phone_number', value: phone.e164 },
+          options: {
+            custom_code: otp,
+            locale: 'uk',
+            method: 'message',
+            callback_url: callbackUrl,
+          },
+        }),
+        signal: AbortSignal.timeout(3500),
+      });
+      const result = await response.json();
+      const allowed = allowedChannels(phone.e164);
+      if (
+        !response.ok ||
+        !['success', 'retry', 'challenged'].includes(result.status) ||
+        (Array.isArray(result.channels) &&
+          result.channels.some((channel) => !allowed.includes(channel)))
+      )
+        throw serviceUnavailable();
+      if (callbackUrl && typeof result.request_id === 'string')
+        preludeRequestId = result.request_id;
+    } catch {
+      this.logger.warn('Prelude customer phone delivery request failed');
+      throw serviceUnavailable();
+    }
+    await this.prisma.customerPhoneChallenge.update({
+      where: { id: challenge.id },
+      data: { deliveredAt: new Date(), preludeRequestId },
+    });
+    return {};
+  }
+
+  async deliveryStatus(id: unknown) {
+    if (typeof id !== 'string' || !challengeIdPattern.test(id))
+      throw new BadRequestException('A valid challenge ID is required');
+    const challenge = await this.prisma.customerPhoneChallenge.findFirst({
+      where: { id, consumedAt: null, expiresAt: { gt: new Date() } },
+      select: { phone: true, preludeRequestId: true },
+    });
+    if (!challenge?.preludeRequestId) return { channel: null };
+    const attempt = await this.prisma.customerPhoneDeliveryAttempt.findUnique({
+      where: { requestId: challenge.preludeRequestId },
+      select: { channel: true },
+    });
+    return {
+      channel:
+        attempt && allowedChannels(challenge.phone).includes(attempt.channel)
+          ? attempt.channel
+          : null,
+    };
+  }
+
+  async recordDeliveryAttempt(raw: Buffer, header: string | undefined) {
+    const publicKey = process.env.CUSTOMER_PHONE_PRELUDE_WEBHOOK_PUBLIC_KEY;
+    const prefix = 'rsassa-pss-sha256=';
+    if (!publicKey || !raw || !header?.startsWith(prefix))
+      throw new UnauthorizedException();
+    let valid = false;
+    try {
+      valid = verifySignature(
+        'sha256',
+        raw,
+        {
+          key: publicKey.replace(/\\n/g, '\n'),
+          padding: constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: constants.RSA_PSS_SALTLEN_AUTO,
+        },
+        Buffer.from(header.slice(prefix.length), 'base64url'),
+      );
+    } catch {
+      throw new UnauthorizedException();
+    }
+    if (!valid) throw new UnauthorizedException();
+
+    const event = JSON.parse(raw.toString('utf8'));
+    if (event?.type !== 'verify.attempt') return;
+    const attempt = event.payload;
+    if (
+      typeof attempt?.request_id !== 'string' ||
+      !attempt.request_id ||
+      attempt.request_id.length > 128 ||
+      typeof attempt.time !== 'string' ||
+      typeof attempt.target?.value !== 'string' ||
+      attempt.target.type !== 'phone_number'
+    )
+      return;
+    const phone = attempt.target.value;
+    if (
+      !/^\+(44[0-9]{10}|380[0-9]{9})$/.test(phone) ||
+      !allowedChannels(phone).includes(attempt.channel)
+    )
+      return;
+    const time = Date.parse(attempt.time);
+    if (!Number.isFinite(time) || time < Date.now() - 24 * 60 * minute) return;
+
+    // A fallback can arrive before an older attempt, or before the send response.
+    await this.prisma.$executeRaw`
+      INSERT INTO "CustomerPhoneDeliveryAttempt" ("requestId", "channel", "attemptedAt")
+      VALUES (${attempt.request_id}, ${attempt.channel}, ${new Date(time)})
+      ON CONFLICT ("requestId") DO UPDATE
+      SET "channel" = EXCLUDED."channel", "attemptedAt" = EXCLUDED."attemptedAt"
+      WHERE "CustomerPhoneDeliveryAttempt"."attemptedAt" < EXCLUDED."attemptedAt"
+    `;
+  }
+
+  async verify(id: unknown, code: unknown, ip: string) {
+    if (
+      typeof id !== 'string' ||
+      !challengeIdPattern.test(id) ||
+      typeof code !== 'string' ||
+      !/^\d{6}$/.test(code)
+    )
+      throw new BadRequestException(
+        'Enter a six-digit code and a valid challenge ID',
+      );
+
+    const challenge = await this.prisma.customerPhoneChallenge.findUnique({
+      where: { id },
+    });
+    const reserved = await this.prisma.$transaction(async (tx) => {
+      const now = new Date();
+      await this.rateLimit(
+        tx,
+        'verify',
+        challenge?.phone ?? 'unknown',
+        ip,
+        now,
+      );
+      if (
+        !challenge?.codeDigest ||
+        !challenge.deliveredAt ||
+        !timingSafeEqual(
+          Buffer.from(challenge.codeDigest, 'hex'),
+          this.codeDigest(challenge.id, code),
+        )
+      )
+        return false;
+      const claim = await tx.customerPhoneChallenge.updateMany({
+        where: { id, consumedAt: null, expiresAt: { gt: now } },
+        data: { consumedAt: now, codeDigest: null },
+      });
+      return claim.count === 1;
+    });
+    if (!reserved) throw rejectedCode();
+    const { data, error } = await this.supabase
+      .createAuthClient()
+      .auth.verifyOtp({
+        phone: challenge.phone,
+        token: code,
+        type: 'sms',
+      });
+    if (
+      error ||
+      !data.user?.phone_confirmed_at ||
+      !data.session ||
+      data.user.id !== challenge.identityId
+    )
+      throw rejectedCode();
+    const phone = verifiedMobile(data.user.phone);
+    if (phone.e164 !== challenge.phone) throw rejectedCode();
+    const businessId = await this.businesses.getDefaultBusinessId();
+    const user = await registerCustomerAccount(
+      this.prisma,
+      {},
+      data.user.id,
+      businessId,
+      phone,
+      this.verifiedEmail(data.user),
+      { challengeCreatedAt: challenge.createdAt, lookupOnly: true },
+    );
+    if (!user) {
+      await this.prisma.customerPhoneChallenge.update({
+        where: { id },
+        data: {
+          enrollmentDigest: digest(data.session.access_token),
+          enrollmentUntil: new Date(Date.now() + 10 * minute),
+        },
+      });
+    }
+    this.logger.log('Customer phone code verified');
+    return { user, session: data.session };
+  }
+
+  async enroll(access: string, firstName: unknown, lastName: unknown) {
+    if (
+      typeof firstName !== 'string' ||
+      typeof lastName !== 'string' ||
+      !firstName.trim() ||
+      !lastName.trim() ||
+      firstName.length > 80 ||
+      lastName.length > 80
+    )
+      throw new BadRequestException('First and last names are required');
+    if (!access) throw rejectedCode();
+    const challenge = await this.prisma.customerPhoneChallenge.findUnique({
+      where: { enrollmentDigest: digest(access) },
+    });
+    if (!challenge?.enrollmentUntil || challenge.enrollmentUntil <= new Date())
+      throw rejectedCode();
+    const { data, error } = await this.supabase.client.auth.getUser(access);
+    if (
+      error ||
+      data.user?.id !== challenge.identityId ||
+      !data.user?.phone_confirmed_at
+    )
+      throw rejectedCode();
+    const phone = verifiedMobile(data.user.phone);
+    if (phone.e164 !== challenge.phone) throw rejectedCode();
+    const businessId = await this.businesses.getDefaultBusinessId();
+    return registerCustomerAccount(
+      this.prisma,
+      { firstName, lastName },
+      data.user.id,
+      businessId,
+      phone,
+      this.verifiedEmail(data.user),
+      { challengeCreatedAt: challenge.createdAt, lookupOnly: false },
+    );
+  }
+
+  private verifiedEmail(user: User) {
+    return user.email_confirmed_at
+      ? user.email?.trim().toLowerCase() || null
+      : null;
+  }
+
+  private async linkedAccount(identityId: string) {
+    const businessId = await this.businesses.getDefaultBusinessId();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        businessId,
+        business: { isActive: true },
+        type: UserType.Customer,
+        isAdmin: false,
+        isSuperAdmin: false,
+        isDeleted: false,
+        isBlocked: false,
+        customerProfile: { businessId, isActive: true, isDeleted: false },
+        authProfiles: {
+          some: { provider: AuthProvider.Supabase, providerId: identityId },
+        },
+      },
+      select: { id: true, firstName: true, lastName: true },
+    });
+    if (!user)
+      throw new UnauthorizedException('An active customer account is required');
+    return user;
+  }
+
+  async session(access: string) {
+    if (!access) throw new UnauthorizedException();
+    const { data, error } = await this.supabase.client.auth.getUser(access);
+    if (error || !data.user) throw new UnauthorizedException();
+    return this.linkedAccount(data.user.id);
+  }
+
+  async refresh(refreshToken: string) {
+    if (!refreshToken) throw new UnauthorizedException();
+    const { data, error } = await this.supabase
+      .createAuthClient()
+      .auth.refreshSession({
+        refresh_token: refreshToken,
+      });
+    if (error || !data.user || !data.session) throw new UnauthorizedException();
+    return {
+      user: await this.linkedAccount(data.user.id),
+      session: data.session,
+    };
+  }
+
+  async signOut(access: string, refreshToken: string) {
+    let session: Session | null = null;
+    if (refreshToken) {
+      const refreshed = await this.supabase
+        .createAuthClient()
+        .auth.refreshSession({
+          refresh_token: refreshToken,
+        });
+      session = refreshed.data.session;
+    }
+    const token = session?.access_token || access;
+    if (token) {
+      const { error } = await this.supabase.client.auth.admin.signOut(
+        token,
+        'local',
+      );
+      if (error && error.status !== 401 && error.status !== 403)
+        throw serviceUnavailable();
+    }
+    if (access) {
+      await this.prisma.customerPhoneChallenge.updateMany({
+        where: { enrollmentDigest: digest(access) },
+        data: { enrollmentDigest: null, enrollmentUntil: null },
+      });
+    }
+  }
+
+  async approveLink(
+    profileId: number,
+    country: unknown,
+    input: unknown,
+    approver: number,
+    reason: unknown,
+  ) {
+    const phone = portalMobile(country, input);
+    if (typeof reason !== 'string' || !reason.trim() || reason.length > 500)
+      throw new BadRequestException('An approval reason is required');
+    const businessId = await this.businesses.getDefaultBusinessId();
+    await this.prisma.$transaction(async (tx) => {
+      const matches = await tx.$queryRaw<{ id: number }[]>(
+        customerPhoneMatchesSql(phone, businessId),
+      );
+      if (matches.length !== 1 || matches[0].id !== profileId)
+        throw customerRegistrationUnavailable();
+      const profile = await tx.customerProfile.findFirst({
+        where: {
+          id: profileId,
+          businessId,
+          isActive: true,
+          isDeleted: false,
+          user: null,
+          business: { isActive: true },
+          OR: [
+            { parcelsSent: { some: {} } },
+            { parcelsReceived: { some: {} } },
+          ],
+        },
+        select: { id: true },
+      });
+      if (!profile) throw customerRegistrationUnavailable();
+      const approvedAt = new Date();
+      const data = {
+        phone: phone.e164,
+        approvedAt,
+        expiresAt: new Date(approvedAt.getTime() + 24 * 60 * minute),
+      };
+      await tx.customerPhoneLinkApproval.upsert({
+        where: { customerProfileId: profileId },
+        create: { customerProfileId: profileId, ...data },
+        update: data,
+      });
+      await tx.auditLog.create({
+        data: {
+          action: 'APPROVE',
+          entityType: 'CustomerProfile',
+          entityId: String(profileId),
+          description: 'Phone account link approved by support',
+          metadata: { reason: reason.trim(), lastFour: phone.number.slice(-4) },
+          userId: approver,
+          businessId,
+        },
+      });
+    });
+  }
+}

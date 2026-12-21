@@ -61,7 +61,7 @@ export async function prepareCustomerAccount(
   if (profile.user) {
     const user = profile.user;
     if (
-      user.email.toLowerCase() === email &&
+      user.email?.toLowerCase() === email &&
       !user.isDeleted &&
       !user.isBlocked &&
       user.type === UserType.Customer &&
