@@ -575,6 +575,8 @@ export class CustomerPhonePortalService {
           enrollmentUntil: new Date(Date.now() + 10 * minute),
         },
       });
+    } else {
+      await this.fillSupabaseDisplayName(data.user, user);
     }
     this.logger.log('Customer phone code verified');
     return { user, session: data.session };
@@ -606,7 +608,7 @@ export class CustomerPhonePortalService {
     const phone = verifiedMobile(data.user.phone);
     if (phone.e164 !== challenge.phone) throw rejectedCode();
     const businessId = await this.businesses.getDefaultBusinessId();
-    return registerCustomerAccount(
+    const user = await registerCustomerAccount(
       this.prisma,
       { firstName, lastName },
       data.user.id,
@@ -614,6 +616,35 @@ export class CustomerPhonePortalService {
       phone,
       this.verifiedEmail(data.user),
       { challengeCreatedAt: challenge.createdAt, lookupOnly: false },
+    );
+    await this.fillSupabaseDisplayName(data.user, user);
+    return user;
+  }
+
+  private async fillSupabaseDisplayName(
+    identity: User,
+    customer: { firstName?: string | null; lastName?: string | null },
+  ) {
+    const current = identity.user_metadata?.display_name;
+    if (typeof current === 'string' && current.trim()) return;
+    const displayName = [customer.firstName?.trim(), customer.lastName?.trim()]
+      .filter(Boolean)
+      .join(' ');
+    if (!displayName) return;
+
+    // The application transaction owns the profile. A metadata failure can be
+    // retried at the customer's next verified phone sign-in.
+    try {
+      const { error } = await this.supabase.client.auth.admin.updateUserById(
+        identity.id,
+        { user_metadata: { display_name: displayName } },
+      );
+      if (!error) return;
+    } catch {
+      // Keep the completed enrollment or sign-in usable.
+    }
+    this.logger.warn(
+      'Customer phone display name could not be set in Supabase',
     );
   }
 

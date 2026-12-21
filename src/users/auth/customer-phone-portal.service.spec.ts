@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { constants, generateKeyPairSync, sign } from 'node:crypto';
 import { Webhook } from 'standardwebhooks';
+import * as registration from './customer-registration';
 import {
   CustomerPhonePortalService,
   portalMobile,
@@ -61,7 +62,10 @@ describe('customer phone portal', () => {
       verifyOtp: jest.fn().mockResolvedValue({ data: {} }),
       getUser: jest.fn(),
       refreshSession: jest.fn(),
-      admin: { signOut: jest.fn().mockResolvedValue({ error: null }) },
+      admin: {
+        signOut: jest.fn().mockResolvedValue({ error: null }),
+        updateUserById: jest.fn().mockResolvedValue({ error: null }),
+      },
     };
     service = new CustomerPhonePortalService(
       prisma,
@@ -316,6 +320,77 @@ describe('customer phone portal', () => {
     });
     expect(prisma.customerPhoneRateEvent.createMany).toHaveBeenCalledTimes(4);
   });
+
+  it('sets the Supabase display name after the customer names are saved', async () => {
+    challenge.identityId = 'identity';
+    challenge.enrollmentUntil = new Date(Date.now() + 60_000);
+    prisma.customerPhoneChallenge.findUnique.mockResolvedValueOnce(challenge);
+    auth.getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: 'identity',
+          phone,
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    const customer = { id: 24, firstName: 'Олена', lastName: 'Коваль' };
+    const register = jest
+      .spyOn(registration, 'registerCustomerAccount')
+      .mockResolvedValue(customer as any);
+    try {
+      await expect(
+        service.enroll('access', ' Олена ', ' Коваль '),
+      ).resolves.toEqual(customer);
+      expect(auth.admin.updateUserById).toHaveBeenCalledWith('identity', {
+        user_metadata: { display_name: 'Олена Коваль' },
+      });
+    } finally {
+      register.mockRestore();
+    }
+  });
+
+  it.each(['', 'Existing name'])(
+    'fills blank display names at phone sign-in and preserves existing ones (%s)',
+    async (displayName) => {
+      const { raw, headers } = webhook();
+      await service.sendHook(raw, headers);
+      const session = { access_token: 'access', refresh_token: 'refresh' };
+      auth.verifyOtp.mockResolvedValue({
+        data: {
+          session,
+          user: {
+            id: 'identity',
+            phone,
+            phone_confirmed_at: new Date().toISOString(),
+            user_metadata: { display_name: displayName },
+          },
+        },
+      });
+      auth.admin.updateUserById.mockRejectedValue(
+        new Error('Supabase unavailable'),
+      );
+      const customer = { id: 24, firstName: 'Олена', lastName: 'Коваль' };
+      const register = jest
+        .spyOn(registration, 'registerCustomerAccount')
+        .mockResolvedValue(customer as any);
+      try {
+        await expect(service.verify(id, '123456', 'test-ip')).resolves.toEqual({
+          user: customer,
+          session,
+        });
+        if (!displayName) {
+          expect(auth.admin.updateUserById).toHaveBeenCalledWith('identity', {
+            user_metadata: { display_name: 'Олена Коваль' },
+          });
+        } else {
+          expect(auth.admin.updateUserById).not.toHaveBeenCalled();
+        }
+      } finally {
+        register.mockRestore();
+      }
+    },
+  );
 
   it('enforces cooldown across clients and refresh requires a linked active customer', async () => {
     await expect(service.start('GB', phone, 'second-ip')).rejects.toMatchObject(
