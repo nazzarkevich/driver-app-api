@@ -57,16 +57,47 @@ const preludeErrorCodes = new Set([
   'channel_not_enabled_in_region',
   'custom_code_not_allowed',
   'feature_gated',
+  'impossible_code',
   'insufficient_balance',
+  'internal',
   'invalid_api_key',
   'invalid_bearer_token',
   'invalid_callback_url',
   'invalid_custom_code',
   'invalid_line_type',
+  'invalid_locale',
+  'invalid_method',
   'invalid_phone_number',
+  'invalid_request',
+  'invalid_target_type',
+  'missing_api_key',
   'network_not_allowed',
+  'no_channels_available',
+  'premature_retry',
+  'rate_limited',
+  'region_blocked_by_customer',
+  'region_missing_registration',
+  'spending_limit_exceeded',
+  'suspended_account',
+  'template_not_registered_in_country',
   'too_many_attempts',
+  'unassigned_phone_number',
+  'unsubscribed',
   'unsupported_country',
+]);
+const preludeErrorParams = new Set([
+  'callback_url',
+  'custom_code',
+  'locale',
+  'method',
+  'options.callback_url',
+  'options.custom_code',
+  'options.locale',
+  'options.method',
+  'phone_number',
+  'target',
+  'target.type',
+  'target.value',
 ]);
 const preludeBlockReasons = new Set([
   'expired_signature',
@@ -318,6 +349,7 @@ export class CustomerPhonePortalService {
     let result: {
       status?: string;
       code?: string;
+      param?: string;
       reason?: string;
       request_id?: string;
       channels?: string[];
@@ -367,6 +399,9 @@ export class CustomerPhonePortalService {
         reason: preludeErrorCodes.has(result?.code)
           ? result.code
           : 'http_error',
+        ...(preludeErrorParams.has(result?.param) && {
+          providerParam: result.param,
+        }),
       });
     }
     if (!['success', 'retry', 'challenged'].includes(result?.status)) {
@@ -420,6 +455,7 @@ export class CustomerPhonePortalService {
     httpStatus?: number;
     requestId?: string;
     blockReason?: string;
+    providerParam?: string;
     channels?: string[];
   }): never {
     this.logger.warn({

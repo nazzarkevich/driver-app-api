@@ -282,6 +282,45 @@ describe('customer phone portal', () => {
     }
   });
 
+  it.each([
+    [
+      'region_blocked_by_customer',
+      'phone_number',
+      'region_blocked_by_customer',
+      'phone_number',
+    ],
+    ['invalid_request', 'options.locale', 'invalid_request', 'options.locale'],
+    ['123456', phone, 'http_error', undefined],
+  ])(
+    'keeps actionable Prelude error codes and parameter names (%s)',
+    async (code, param, reason, providerParam) => {
+      const warning = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => {});
+      try {
+        fetchMock.mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          json: async () => ({ code, param }),
+        });
+        const { raw, headers } = webhook('+380671234567');
+        await expect(service.sendHook(raw, headers)).rejects.toMatchObject({
+          status: 503,
+        });
+        expect(warning).toHaveBeenCalledWith({
+          event: 'Prelude customer phone delivery request failed',
+          country: 'UA',
+          httpStatus: 400,
+          reason,
+          requestId: undefined,
+          ...(providerParam && { providerParam }),
+        });
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
+
   it('rejects a UK delivery response that includes Viber', async () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
