@@ -61,6 +61,12 @@ describe('customer phone portal', () => {
     auth = {
       verifyOtp: jest.fn().mockResolvedValue({ data: {} }),
       getUser: jest.fn(),
+      setSession: jest.fn(async (session) => ({
+        data: { session, user: { id: 'identity' } },
+      })),
+      updateUser: jest.fn().mockResolvedValue({ error: null }),
+      signInWithPassword: jest.fn(),
+      signInWithOtp: jest.fn(),
       refreshSession: jest.fn(),
       admin: {
         signOut: jest.fn().mockResolvedValue({ error: null }),
@@ -379,8 +385,21 @@ describe('customer phone portal', () => {
       .mockResolvedValue(customer as any);
     try {
       await expect(
-        service.enroll('access', ' Олена ', ' Коваль '),
-      ).resolves.toEqual(customer);
+        service.enroll(
+          'access',
+          ' Олена ',
+          ' Коваль ',
+          undefined,
+          'A strong test password',
+          'refresh',
+        ),
+      ).resolves.toMatchObject({ user: customer });
+      expect(auth.updateUser).toHaveBeenCalledWith({
+        password: 'A strong test password',
+      });
+      expect(auth.updateUser.mock.invocationCallOrder[0]).toBeLessThan(
+        register.mock.invocationCallOrder[0],
+      );
       expect(auth.admin.updateUserById).toHaveBeenCalledWith('identity', {
         user_metadata: { display_name: 'Олена Коваль' },
       });
@@ -417,6 +436,7 @@ describe('customer phone portal', () => {
         await expect(service.verify(id, '123456', 'test-ip')).resolves.toEqual({
           user: customer,
           session,
+          canSetPassword: true,
         });
         if (!displayName) {
           expect(auth.admin.updateUserById).toHaveBeenCalledWith('identity', {
@@ -430,6 +450,250 @@ describe('customer phone portal', () => {
       }
     },
   );
+
+  it('signs in with a phone and password without requesting a code', async () => {
+    const customer = { id: 24, firstName: 'Олена', lastName: 'Коваль' };
+    const session = { access_token: 'access', refresh_token: 'refresh' };
+    auth.signInWithPassword.mockResolvedValue({
+      data: {
+        session,
+        user: {
+          id: 'identity',
+          phone,
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    prisma.user.findFirst.mockResolvedValue(customer);
+
+    await expect(
+      service.signInWithPassword(
+        'GB',
+        '07400 123456',
+        'test password',
+        'test-ip',
+      ),
+    ).resolves.toEqual({ user: customer, session });
+    expect(auth.signInWithPassword).toHaveBeenCalledWith({
+      phone,
+      password: 'test password',
+    });
+    expect(auth.signInWithOtp).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      prisma.customerPhoneRateEvent.createMany.mock.calls[0][0].data,
+    ).toEqual([
+      expect.objectContaining({
+        key: expect.stringMatching(/^password:phone:/),
+      }),
+      expect.objectContaining({ key: expect.stringMatching(/^password:ip:/) }),
+    ]);
+  });
+
+  it('rejects unsupported numbers, invalid passwords and accounts without active customer access', async () => {
+    await expect(
+      service.signInWithPassword(
+        'US',
+        '6501234567',
+        'test password',
+        'test-ip',
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(auth.signInWithPassword).not.toHaveBeenCalled();
+
+    auth.signInWithPassword.mockResolvedValueOnce({
+      data: {},
+      error: { status: 400 },
+    });
+    await expect(
+      service.signInWithPassword('GB', phone, 'test password', 'test-ip'),
+    ).rejects.toMatchObject({ status: 401 });
+    auth.signInWithPassword.mockResolvedValueOnce({
+      data: {
+        session: {},
+        user: {
+          id: 'identity',
+          phone,
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    prisma.user.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      service.signInWithPassword('GB', phone, 'test password', 'test-ip'),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('requires a fresh one-use phone proof to set a password on a linked account', async () => {
+    const password = 'A strong test password';
+    await expect(
+      service.setPassword('ordinary-password-session', password, 'refresh'),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(auth.updateUser).not.toHaveBeenCalled();
+
+    Object.assign(challenge, {
+      identityId: 'identity',
+      enrollmentDigest: 'code-proof',
+      enrollmentUntil: new Date(Date.now() + 60_000),
+    });
+    prisma.customerPhoneChallenge.findUnique.mockResolvedValue(challenge);
+    auth.getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: 'identity',
+          phone,
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    prisma.user.findFirst.mockResolvedValue({ id: 24 });
+    await expect(
+      service.setPassword('verified-phone-session', password, 'refresh'),
+    ).resolves.toEqual({
+      access_token: 'verified-phone-session',
+      refresh_token: 'refresh',
+    });
+    expect(auth.updateUser).toHaveBeenCalledWith({ password });
+    expect(prisma.customerPhoneChallenge.updateMany).toHaveBeenCalledWith({
+      where: {
+        id,
+        enrollmentDigest: 'code-proof',
+        enrollmentUntil: { gt: expect.any(Date) },
+      },
+      data: { enrollmentUntil: null },
+    });
+    await expect(
+      service.setPassword('verified-phone-session', password, 'refresh'),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(auth.updateUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the password of an existing email-based identity', async () => {
+    Object.assign(challenge, {
+      identityId: 'identity',
+      enrollmentUntil: new Date(Date.now() + 60_000),
+    });
+    prisma.customerPhoneChallenge.findUnique.mockResolvedValue(challenge);
+    auth.getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: 'identity',
+          phone,
+          email: 'existing@example.com',
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    await expect(
+      service.setPassword('access', 'A strong test password', 'refresh'),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(auth.updateUser).not.toHaveBeenCalled();
+  });
+
+  it('does not create a customer account when the password is missing or rejected', async () => {
+    const register = jest.spyOn(registration, 'registerCustomerAccount');
+    try {
+      await expect(
+        service.enroll(
+          'access',
+          'Олена',
+          'Коваль',
+          undefined,
+          undefined,
+          'refresh',
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+
+      const enrollmentUntil = new Date(Date.now() + 60_000);
+      Object.assign(challenge, { identityId: 'identity', enrollmentUntil });
+      prisma.customerPhoneChallenge.findUnique.mockResolvedValue(challenge);
+      auth.getUser.mockResolvedValue({
+        data: {
+          user: {
+            id: 'identity',
+            phone,
+            phone_confirmed_at: new Date().toISOString(),
+          },
+        },
+      });
+      auth.updateUser.mockResolvedValueOnce({
+        error: { code: 'weak_password' },
+      });
+      await expect(
+        service.enroll(
+          'access',
+          'Олена',
+          'Коваль',
+          undefined,
+          'A strong test password',
+          'refresh',
+        ),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(register).not.toHaveBeenCalled();
+      expect(challenge.enrollmentUntil).toEqual(enrollmentUntil);
+    } finally {
+      register.mockRestore();
+    }
+  });
+
+  it('keeps an optional email as a contact detail and rejects malformed addresses', async () => {
+    await expect(
+      service.enroll(
+        'access',
+        'Олена',
+        'Коваль',
+        'invalid',
+        'A strong test password',
+        'refresh',
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    Object.assign(challenge, {
+      identityId: 'identity',
+      enrollmentUntil: new Date(Date.now() + 60_000),
+    });
+    prisma.customerPhoneChallenge.findUnique.mockResolvedValueOnce(challenge);
+    auth.getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: 'identity',
+          phone,
+          phone_confirmed_at: new Date().toISOString(),
+        },
+      },
+    });
+    const register = jest
+      .spyOn(registration, 'registerCustomerAccount')
+      .mockResolvedValue({
+        id: 24,
+        firstName: 'Олена',
+        lastName: 'Коваль',
+      } as any);
+    try {
+      await service.enroll(
+        'access',
+        'Олена',
+        'Коваль',
+        ' Customer@Example.com ',
+        'A strong test password',
+        'refresh',
+      );
+      expect(register).toHaveBeenCalledWith(
+        prisma,
+        {
+          firstName: 'Олена',
+          lastName: 'Коваль',
+          contactEmail: 'customer@example.com',
+        },
+        'identity',
+        1,
+        expect.objectContaining({ e164: phone }),
+        null,
+        expect.objectContaining({ lookupOnly: false }),
+      );
+    } finally {
+      register.mockRestore();
+    }
+  });
 
   it('enforces cooldown across clients and refresh requires a linked active customer', async () => {
     await expect(service.start('GB', phone, 'second-ip')).rejects.toMatchObject(

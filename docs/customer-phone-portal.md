@@ -2,6 +2,9 @@
 
 The marketing site serves the Ukrainian `/members` flow in local development with the mock code `123456`. Sign out and enter the same test number to exercise returning-member sign-in in the same browser tab. Set `MEMBERS_MOCK_ENABLED=true` for a deployed mock preview.
 
+
+The default sign-in uses a UK or Ukrainian mobile number and a password through Supabase. Prelude sends messages only when a member requests a code. Members can choose to sign in with a code or register. New members must set a password to finish registration. They can provide an optional contact email. Existing phone-only members can set a password after a fresh phone-code sign-in. Contact email is stored on the customer profile.
+
 ## Stage the provider integration
 
 - Apply the Prisma migration in staging. Leave the marketing site in mock mode until provider delivery and account linking pass staging.

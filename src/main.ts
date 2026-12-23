@@ -32,7 +32,7 @@ async function bootstrap() {
   const portalOrigin = process.env.CUSTOMER_PHONE_PORTAL_ORIGIN;
   app.enableCors((request: Request, callback) => {
     const portalRoute =
-      /^\/auth\/customer\/phone\/(start|verify|register|session|refresh|sign-out|delivery-status)\/?$/.test(
+      /^\/auth\/customer\/phone\/(login|password|start|verify|register|session|refresh|sign-out|delivery-status)\/?$/.test(
         request.path,
       );
     callback(

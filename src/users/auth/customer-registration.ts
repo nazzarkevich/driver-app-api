@@ -90,7 +90,7 @@ export async function registerVerifiedCustomer(
 
 export async function registerCustomerAccount(
   prisma: PrismaService,
-  dto: { firstName?: string; lastName?: string },
+  dto: { firstName?: string; lastName?: string; contactEmail?: string },
   identityId: string,
   businessId: number,
   phone: ReturnType<typeof normalizeCustomerPhone>,
@@ -155,7 +155,6 @@ export async function registerCustomerAccount(
           )
             throw customerRegistrationUnavailable();
           if (profile?.user) throw linked();
-          if (portal && !profile && portal.lookupOnly) return null;
           if (portal && profile) {
             const history = await tx.parcel.findFirst({
               where: {
@@ -164,13 +163,19 @@ export async function registerCustomerAccount(
               select: { id: true },
             });
             if (history) {
+              const where = {
+                customerProfileId: profile.id,
+                phone: phone.e164,
+                approvedAt: { lt: portal.challengeCreatedAt },
+                expiresAt: { gt: new Date() },
+              };
+              if (portal.lookupOnly) {
+                if (!(await tx.customerPhoneLinkApproval.findFirst({ where })))
+                  throw customerRegistrationUnavailable();
+                return null;
+              }
               const approval = await tx.customerPhoneLinkApproval.deleteMany({
-                where: {
-                  customerProfileId: profile.id,
-                  phone: phone.e164,
-                  approvedAt: { lt: portal.challengeCreatedAt },
-                  expiresAt: { gt: new Date() },
-                },
+                where,
               });
               if (approval.count !== 1) throw customerRegistrationUnavailable();
               await tx.auditLog.create({
@@ -184,6 +189,7 @@ export async function registerCustomerAccount(
               });
             }
           }
+          if (portal?.lookupOnly) return null;
           if (
             email &&
             !existing &&
@@ -209,9 +215,15 @@ export async function registerCustomerAccount(
                 phoneId: contact.id,
                 firstName: dto.firstName?.trim() || existing?.firstName || null,
                 lastName: dto.lastName?.trim() || existing?.lastName || null,
+                ...(dto.contactEmail && { email: dto.contactEmail }),
               },
             });
             profile = { ...createdProfile, user: null };
+          } else if (dto.contactEmail && !profile.email) {
+            await tx.customerProfile.updateMany({
+              where: { id: profile.id, businessId, email: null },
+              data: { email: dto.contactEmail },
+            });
           }
           if (existing) {
             const changed = await tx.user.updateMany({

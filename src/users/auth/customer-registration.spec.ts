@@ -304,6 +304,7 @@ describe('verified customer self-registration', () => {
     beforeEach(() => {
       tx.parcel = { findFirst: jest.fn().mockResolvedValue(null) };
       tx.customerPhoneLinkApproval = {
+        findFirst: jest.fn().mockResolvedValue(null),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       };
       tx.auditLog = { create: jest.fn() };
@@ -322,8 +323,31 @@ describe('verified customer self-registration', () => {
       expect(tx.user.findFirst).not.toHaveBeenCalled();
     });
 
-    it('automatically links one active unlinked customer without parcel history', async () => {
-      await expect(registerPhone(true)).resolves.toMatchObject({
+    it('stores an optional contact email only on the customer profile', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+      const contactEmail = 'contact@example.com';
+
+      await registerCustomerAccount(
+        prisma,
+        { ...dto, contactEmail },
+        'identity',
+        3,
+        mobile,
+        null,
+        { challengeCreatedAt, lookupOnly: false },
+      );
+
+      expect(tx.customerProfile.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ email: contactEmail }),
+      });
+      expect(tx.user.create.mock.calls[0][0].data.email).toBeNull();
+      expect(tx.authProfile.create.mock.calls[0][0].data.email).toBeNull();
+    });
+
+    it('links one active unlinked customer after registration completes', async () => {
+      await expect(registerPhone(true)).resolves.toBeNull();
+      expect(tx.user.create).not.toHaveBeenCalled();
+      await expect(registerPhone(false)).resolves.toMatchObject({
         customerProfileId: 301,
       });
       expect(tx.customerPhoneLinkApproval.deleteMany).not.toHaveBeenCalled();
@@ -333,7 +357,7 @@ describe('verified customer self-registration', () => {
       tx.parcel.findFirst.mockResolvedValue({ id: 1 });
       await expect(registerPhone(true)).rejects.toMatchObject({ status: 409 });
       expect(tx.user.create).not.toHaveBeenCalled();
-      expect(tx.customerPhoneLinkApproval.deleteMany).toHaveBeenCalledWith({
+      expect(tx.customerPhoneLinkApproval.findFirst).toHaveBeenCalledWith({
         where: {
           customerProfileId: 301,
           phone: mobile.e164,
@@ -341,10 +365,15 @@ describe('verified customer self-registration', () => {
           expiresAt: { gt: expect.any(Date) },
         },
       });
+      tx.customerPhoneLinkApproval.findFirst.mockResolvedValueOnce({
+        customerProfileId: 301,
+      });
+      await expect(registerPhone(true)).resolves.toBeNull();
+      expect(tx.customerPhoneLinkApproval.deleteMany).not.toHaveBeenCalled();
       tx.customerPhoneLinkApproval.deleteMany.mockResolvedValueOnce({
         count: 1,
       });
-      await expect(registerPhone(true)).resolves.toMatchObject({
+      await expect(registerPhone(false)).resolves.toMatchObject({
         customerProfileId: 301,
       });
       expect(tx.auditLog.create).toHaveBeenCalledWith({

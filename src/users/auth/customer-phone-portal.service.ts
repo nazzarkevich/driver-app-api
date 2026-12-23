@@ -7,7 +7,13 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AuthProvider, Prisma, UserType } from '@prisma/client';
+import {
+  AuthProvider,
+  Prisma,
+  UserType,
+  type CustomerPhoneChallenge,
+} from '@prisma/client';
+import { isEmail } from 'class-validator';
 import type { Session, User } from '@supabase/supabase-js';
 import {
   constants,
@@ -34,6 +40,8 @@ const minute = 60_000;
 const otpLifetime = 5 * minute;
 const hookWindow = 20_000;
 const rateWindow = 15 * minute;
+const passwordMinimumLength = 12;
+const passwordMaximumBytes = 72;
 const channels = {
   GB: ['whatsapp', 'telegram', 'sms'],
   UA: ['whatsapp', 'viber', 'telegram', 'sms'],
@@ -180,7 +188,7 @@ export class CustomerPhonePortalService {
 
   private async rateLimit(
     tx: Prisma.TransactionClient,
-    action: 'send' | 'verify',
+    action: 'send' | 'verify' | 'password',
     phone: string,
     ip: string,
     now: Date,
@@ -201,6 +209,48 @@ export class CustomerPhonePortalService {
     await tx.customerPhoneRateEvent.createMany({
       data: keys.map((key) => ({ key, createdAt: now })),
     });
+  }
+
+  async signInWithPassword(
+    country: unknown,
+    input: unknown,
+    password: unknown,
+    ip: string,
+  ) {
+    const phone = portalMobile(country, input);
+    const invalidCredentials = () =>
+      new UnauthorizedException('The phone number or password is incorrect');
+    if (
+      typeof password !== 'string' ||
+      !password ||
+      Buffer.byteLength(password) > passwordMaximumBytes
+    )
+      throw invalidCredentials();
+
+    await this.prisma.$transaction((tx) =>
+      this.rateLimit(tx, 'password', phone.e164, ip, new Date()),
+    );
+
+    const { data, error } = await this.supabase
+      .createAuthClient()
+      .auth.signInWithPassword({
+        phone: phone.e164,
+        password,
+      });
+    if (error?.status === 429)
+      throw new HttpException('Too many attempts', 429);
+    if (error?.status >= 500) throw serviceUnavailable();
+    if (
+      error ||
+      !data.user?.phone_confirmed_at ||
+      !data.session ||
+      verifiedMobile(data.user.phone).e164 !== phone.e164
+    )
+      throw invalidCredentials();
+    return {
+      user: await this.linkedAccount(data.user.id),
+      session: data.session,
+    };
   }
 
   async start(country: unknown, input: unknown, ip: string) {
@@ -603,22 +653,26 @@ export class CustomerPhonePortalService {
       this.verifiedEmail(data.user),
       { challengeCreatedAt: challenge.createdAt, lookupOnly: true },
     );
-    if (!user) {
-      await this.prisma.customerPhoneChallenge.update({
-        where: { id },
-        data: {
-          enrollmentDigest: digest(data.session.access_token),
-          enrollmentUntil: new Date(Date.now() + 10 * minute),
-        },
-      });
-    } else {
-      await this.fillSupabaseDisplayName(data.user, user);
-    }
+    await this.prisma.customerPhoneChallenge.update({
+      where: { id },
+      data: {
+        enrollmentDigest: digest(data.session.access_token),
+        enrollmentUntil: new Date(Date.now() + 10 * minute),
+      },
+    });
+    if (user) await this.fillSupabaseDisplayName(data.user, user);
     this.logger.log('Customer phone code verified');
-    return { user, session: data.session };
+    return { user, session: data.session, canSetPassword: !data.user.email };
   }
 
-  async enroll(access: string, firstName: unknown, lastName: unknown) {
+  async enroll(
+    access: string,
+    firstName: unknown,
+    lastName: unknown,
+    email: unknown,
+    password: unknown,
+    refreshToken: string,
+  ) {
     if (
       typeof firstName !== 'string' ||
       typeof lastName !== 'string' ||
@@ -628,6 +682,157 @@ export class CustomerPhonePortalService {
       lastName.length > 80
     )
       throw new BadRequestException('First and last names are required');
+    if (email !== undefined && typeof email !== 'string')
+      throw new BadRequestException('Enter a valid contact email address');
+    const contactEmail =
+      typeof email === 'string' ? email.trim().toLowerCase() : undefined;
+    if (contactEmail && (contactEmail.length > 254 || !isEmail(contactEmail)))
+      throw new BadRequestException('Enter a valid contact email address');
+    if (
+      typeof password !== 'string' ||
+      !password ||
+      Buffer.byteLength(password) > passwordMaximumBytes
+    )
+      throw new BadRequestException('A password is required');
+    const { challenge, identity, phone } =
+      await this.requireRecentPhoneCode(access);
+    if (!identity.email) this.validateNewPassword(password);
+    const businessId = await this.businesses.getDefaultBusinessId();
+    const { user, session } = await this.consumePhoneProof(
+      challenge,
+      async () => {
+        let session: Session;
+        if (identity.email) {
+          const result = await this.supabase
+            .createAuthClient()
+            .auth.signInWithPassword({
+              phone: phone.e164,
+              password,
+            });
+          if (result.error?.status === 429)
+            throw new HttpException('Too many attempts', 429);
+          if (result.error?.status >= 500) throw serviceUnavailable();
+          if (
+            result.error ||
+            result.data.user?.id !== identity.id ||
+            !result.data.session
+          )
+            throw new UnauthorizedException(
+              'The account password is incorrect',
+            );
+          session = result.data.session;
+        } else {
+          session = await this.updatePhonePassword(
+            access,
+            refreshToken,
+            identity,
+            password,
+            true,
+          );
+        }
+
+        const user = await registerCustomerAccount(
+          this.prisma,
+          { firstName, lastName, contactEmail },
+          identity.id,
+          businessId,
+          phone,
+          this.verifiedEmail(identity),
+          { challengeCreatedAt: challenge.createdAt, lookupOnly: false },
+        );
+        return { user, session };
+      },
+    );
+    await this.fillSupabaseDisplayName(identity, user);
+    return { user, session };
+  }
+
+  async setPassword(access: string, password: unknown, refreshToken: string) {
+    this.validateNewPassword(password);
+    const { challenge, identity } = await this.requireRecentPhoneCode(access);
+    if (identity.email)
+      throw new ForbiddenException('Use the existing account password');
+    await this.linkedAccount(identity.id);
+    return this.consumePhoneProof(challenge, () =>
+      this.updatePhonePassword(access, refreshToken, identity, password),
+    );
+  }
+
+  private validateNewPassword(password: unknown): asserts password is string {
+    if (
+      typeof password !== 'string' ||
+      password.trim().length < passwordMinimumLength ||
+      Buffer.byteLength(password) > passwordMaximumBytes
+    )
+      throw new BadRequestException(
+        'Choose a password of at least 12 characters and at most 72 bytes',
+      );
+  }
+
+  private async updatePhonePassword(
+    access: string,
+    refreshToken: string,
+    identity: User,
+    password: string,
+    allowSamePassword = false,
+  ) {
+    if (!refreshToken) throw rejectedCode();
+    const client = this.supabase.createAuthClient();
+    const { data, error } = await client.auth.setSession({
+      access_token: access,
+      refresh_token: refreshToken,
+    });
+    if (
+      error ||
+      data.user?.id !== identity.id ||
+      !data.session ||
+      data.session.access_token !== access
+    )
+      throw rejectedCode();
+
+    const changed = await client.auth.updateUser({ password });
+    if (changed.error?.code === 'same_password' && allowSamePassword)
+      return data.session;
+    if (
+      changed.error?.code === 'weak_password' ||
+      changed.error?.code === 'same_password'
+    )
+      throw new BadRequestException(
+        'Choose a different password that meets the password requirements',
+      );
+    if (changed.error) throw serviceUnavailable();
+    return data.session;
+  }
+
+  private async consumePhoneProof<T>(
+    challenge: CustomerPhoneChallenge,
+    operation: () => Promise<T>,
+  ) {
+    const enrollmentUntil = challenge.enrollmentUntil;
+    const proof = {
+      id: challenge.id,
+      enrollmentDigest: challenge.enrollmentDigest,
+    };
+    const claimed = await this.prisma.customerPhoneChallenge.updateMany({
+      where: { ...proof, enrollmentUntil: { gt: new Date() } },
+      data: { enrollmentUntil: null },
+    });
+    if (claimed.count !== 1) throw rejectedCode();
+
+    try {
+      return await operation();
+    } catch (error) {
+      // A concurrent sign-out clears enrollmentDigest and prevents restoration.
+      await this.prisma.customerPhoneChallenge.updateMany({
+        where: { ...proof, enrollmentUntil: null },
+        data: { enrollmentUntil },
+      });
+      if (error instanceof HttpException) throw error;
+      throw serviceUnavailable();
+    }
+  }
+
+  private async requireRecentPhoneCode(access: string) {
     if (!access) throw rejectedCode();
     const challenge = await this.prisma.customerPhoneChallenge.findUnique({
       where: { enrollmentDigest: digest(access) },
@@ -643,18 +848,7 @@ export class CustomerPhonePortalService {
       throw rejectedCode();
     const phone = verifiedMobile(data.user.phone);
     if (phone.e164 !== challenge.phone) throw rejectedCode();
-    const businessId = await this.businesses.getDefaultBusinessId();
-    const user = await registerCustomerAccount(
-      this.prisma,
-      { firstName, lastName },
-      data.user.id,
-      businessId,
-      phone,
-      this.verifiedEmail(data.user),
-      { challengeCreatedAt: challenge.createdAt, lookupOnly: false },
-    );
-    await this.fillSupabaseDisplayName(data.user, user);
-    return user;
+    return { challenge, identity: data.user, phone };
   }
 
   private async fillSupabaseDisplayName(

@@ -62,6 +62,42 @@ export class CustomerPhonePortalController {
   constructor(private readonly service: CustomerPhonePortalService) {}
 
   @Public()
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body() body: Record<string, unknown>,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    requirePortalOrigin(request);
+    const { user, session } = await this.service.signInWithPassword(
+      body?.country,
+      body?.phone,
+      body?.password,
+      request.ip,
+    );
+    writeSession(response, session);
+    return { user };
+  }
+
+  @Public()
+  @Post('password')
+  @HttpCode(204)
+  async setPassword(
+    @Body() body: Record<string, unknown>,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    requirePortalOrigin(request);
+    const session = await this.service.setPassword(
+      readCookie(request, accessCookie),
+      body?.password,
+      readCookie(request, refreshCookie),
+    );
+    writeSession(response, session);
+  }
+
+  @Public()
   @Post('start')
   @HttpCode(200)
   start(@Body() body: Record<string, unknown>, @Req() request: Request) {
@@ -78,7 +114,7 @@ export class CustomerPhonePortalController {
     @Res({ passthrough: true }) response: Response,
   ) {
     requirePortalOrigin(request);
-    const { user, session } = await this.service.verify(
+    const { user, session, canSetPassword } = await this.service.verify(
       body?.challengeId,
       body?.code,
       request.ip,
@@ -87,13 +123,14 @@ export class CustomerPhonePortalController {
     return user
       ? {
           status: 'signedIn',
+          canSetPassword,
           user: {
             id: user.id,
             firstName: user.firstName,
             lastName: user.lastName,
           },
         }
-      : { status: 'needsRegistration' };
+      : { status: 'needsRegistration', canSetPassword };
   }
 
   @Public()
@@ -102,13 +139,18 @@ export class CustomerPhonePortalController {
   async register(
     @Body() body: Record<string, unknown>,
     @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
   ) {
     requirePortalOrigin(request);
-    const user = await this.service.enroll(
+    const { user, session } = await this.service.enroll(
       readCookie(request, accessCookie),
       body?.firstName,
       body?.lastName,
+      body?.email,
+      body?.password,
+      readCookie(request, refreshCookie),
     );
+    writeSession(response, session);
     return {
       user: { id: user.id, firstName: user.firstName, lastName: user.lastName },
     };
