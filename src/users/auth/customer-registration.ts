@@ -97,6 +97,10 @@ export async function registerCustomerAccount(
   email: string | null,
   portal?: { challengeCreatedAt: Date; lookupOnly: boolean },
 ): Promise<UserDto | null> {
+  const contactEmail = dto.contactEmail?.trim().toLowerCase() || null;
+  // Contact data belongs on both application records; only the provider's
+  // verified email belongs on AuthProfile. Phone sign-in remains unchanged.
+  const accountEmail = contactEmail || email;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const user = await prisma.$transaction(
@@ -191,10 +195,12 @@ export async function registerCustomerAccount(
           }
           if (portal?.lookupOnly) return null;
           if (
-            email &&
-            !existing &&
+            accountEmail &&
             (await tx.user.findFirst({
-              where: { email: { equals: email, mode: 'insensitive' } },
+              where: {
+                email: { equals: accountEmail, mode: 'insensitive' },
+                ...(existing ? { id: { not: existing.id } } : {}),
+              },
               select: { id: true },
             }))
           )
@@ -215,14 +221,14 @@ export async function registerCustomerAccount(
                 phoneId: contact.id,
                 firstName: dto.firstName?.trim() || existing?.firstName || null,
                 lastName: dto.lastName?.trim() || existing?.lastName || null,
-                ...(dto.contactEmail && { email: dto.contactEmail }),
+                ...(contactEmail && { email: contactEmail }),
               },
             });
             profile = { ...createdProfile, user: null };
-          } else if (dto.contactEmail && !profile.email) {
+          } else if (contactEmail) {
             await tx.customerProfile.updateMany({
-              where: { id: profile.id, businessId, email: null },
-              data: { email: dto.contactEmail },
+              where: { id: profile.id, businessId },
+              data: { email: contactEmail },
             });
           }
           if (existing) {
@@ -237,14 +243,21 @@ export async function registerCustomerAccount(
                 isSuperAdmin: false,
                 type: UserType.Customer,
               },
-              data: { customerProfileId: profile.id },
+              data: {
+                customerProfileId: profile.id,
+                ...(contactEmail && { email: contactEmail }),
+              },
             });
             if (changed.count !== 1) throw customerRegistrationUnavailable();
-            return { ...existing, customerProfileId: profile.id };
+            return {
+              ...existing,
+              customerProfileId: profile.id,
+              ...(contactEmail && { email: contactEmail }),
+            };
           }
           const account = await tx.user.create({
             data: {
-              email,
+              email: accountEmail,
               firstName: dto.firstName?.trim() || profile.firstName || null,
               lastName: dto.lastName?.trim() || profile.lastName || null,
               phoneId: contact.id,

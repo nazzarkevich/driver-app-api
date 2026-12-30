@@ -492,8 +492,17 @@ export class AuthService {
     let user = await this.findUserBySupabaseId(session.user.id);
 
     if (!user) {
+      if (!session.user.email || !session.user.email_confirmed_at)
+        throw new UnauthorizedException(
+          'User not found in application database',
+        );
       const userByEmail = await this.prismaService.user.findFirst({
-        where: { email: session.user.email },
+        where: {
+          email: session.user.email.trim().toLowerCase(),
+          // Email fallback is only for legacy accounts without an identity.
+          // A contact-email match must never attach another Supabase identity.
+          authProfiles: { none: {} },
+        },
         include: {
           phoneNumber: true,
           driverProfile: true,

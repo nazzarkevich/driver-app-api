@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  ForbiddenException,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -12,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Session } from '@supabase/supabase-js';
-import type { CookieOptions, Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import { Public } from 'src/decorators/public.decorator';
 import { SuperAdminGuard } from 'src/guards/super-admin.guard';
 import {
@@ -21,22 +20,13 @@ import {
 } from '../decorators/current-user.decorator';
 import { CustomerPhonePortalService } from './customer-phone-portal.service';
 
-const accessCookie = '__Host-solovey-access';
-const refreshCookie = '__Host-solovey-refresh';
-const cookie: CookieOptions = {
-  secure: true,
-  httpOnly: true,
-  sameSite: 'strict',
-  path: '/',
-};
-
-function readCookie(request: Request, name: string) {
-  return request.headers.cookie
-    ?.split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(name + '='))
-    ?.slice(name.length + 1);
-}
+import {
+  accessCookie,
+  refreshCookie,
+  cookie,
+  readCookie,
+  requirePortalOrigin,
+} from './portal-cookies';
 
 function writeSession(response: Response, session: Session) {
   response.cookie(accessCookie, session.access_token, {
@@ -47,14 +37,6 @@ function writeSession(response: Response, session: Session) {
     ...cookie,
     maxAge: 30 * 24 * 60 * 60_000,
   });
-}
-
-function requirePortalOrigin(request: Request) {
-  if (
-    !process.env.CUSTOMER_PHONE_PORTAL_ORIGIN ||
-    request.get('origin') !== process.env.CUSTOMER_PHONE_PORTAL_ORIGIN
-  )
-    throw new ForbiddenException();
 }
 
 @Controller('auth/customer/phone')

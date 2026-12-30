@@ -2,8 +2,7 @@
 
 The marketing site serves the Ukrainian `/members` flow in local development with the mock code `123456`. Sign out and enter the same test number to exercise returning-member sign-in in the same browser tab. Set `MEMBERS_MOCK_ENABLED=true` for a deployed mock preview.
 
-
-The default sign-in uses a UK or Ukrainian mobile number and a password through Supabase. Prelude sends messages only when a member requests a code. Members can choose to sign in with a code or register. New members must set a password to finish registration. They can provide an optional contact email. Existing phone-only members can set a password after a fresh phone-code sign-in. Contact email is stored on the customer profile.
+The default sign-in uses a UK or Ukrainian mobile number and a password through Supabase. Prelude sends messages only when a member requests a code. Members can choose to sign in with a code or register. New members must set a password to finish registration. They can provide an optional contact email. Existing phone-only members can set a password after a fresh phone-code sign-in. The submitted contact email is normalized and saved on both the User and CustomerProfile in the registration transaction, including when an unlinked shipping profile is reused. AuthProfile keeps only the verified provider email; entering a contact email does not verify it or change phone sign-in. Linked-account retries preserve existing contacts. Duplicate user emails are rejected without merging accounts.
 
 ## Stage the provider integration
 
@@ -16,16 +15,15 @@ The default sign-in uses a UK or Ukrainian mobile number and a password through 
 
 ## Verify before enabling
 
-| Market | Verify receipt on these channels with real numbers |
-| --- | --- |
-| UK | WhatsApp, Telegram, SMS |
-| Ukraine | WhatsApp, Viber, Telegram, SMS |
+| Market  | Verify receipt on these channels with real numbers |
+| ------- | -------------------------------------------------- |
+| UK      | WhatsApp, Telegram, SMS                            |
+| Ukraine | WhatsApp, Viber, Telegram, SMS                     |
 
 Use controlled staging numbers and isolate eligible routes in Prelude to exercise each delivery channel, then restore the full country lists. With the final lists active, exercise automatic first sends and resends and review Prelude attempt logs for the channel used. Verify that UK numbers never use Viber. Check UK as the initial selection, switching to Ukraine, wrong and expired codes, new and returning accounts, concurrent sign-up, refresh after access-token expiry, and sign-out. Smoke-test staff email registration, approval and login on staging.
 
 For a customer with parcel history, support verifies ownership through its existing process. A super admin calls `POST /auth/customer/phone/link-approval/:profileId` with `country` (`GB` or `UA`), `phone` and a written `reason`. The approval is audited, expires after 24 hours and applies once. The customer requests a new code after approval.
 
 At launch, watch Prelude delivery status by market and channel. Use the API's send accepted, send failed and code verified log events to monitor send volume and verification completion. Those events carry no phone numbers, codes or session tokens.
-
 
 If both `send-sms-hook` and `start` return 503, check the structured Prelude warning in the API logs. `custom_code_not_allowed` requires Prelude to enable custom codes for the application. `invalid_api_key` or `invalid_bearer_token` points to the Railway API token. `unexpected_channels` means Prelude returned a route outside the configured country list. The warning includes the provider HTTP status and request ID when available. [Prelude error codes](https://docs.prelude.so/introduction/errors)

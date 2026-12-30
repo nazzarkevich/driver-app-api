@@ -60,6 +60,7 @@ describe('verified customer self-registration', () => {
         findFirst: jest.fn(async () => profile),
         create: jest.fn(async ({ data }) => ({ id: 302, ...data })),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       phone: { upsert: jest.fn().mockResolvedValue({ id: 5 }) },
       user: {
@@ -323,13 +324,13 @@ describe('verified customer self-registration', () => {
       expect(tx.user.findFirst).not.toHaveBeenCalled();
     });
 
-    it('stores an optional contact email only on the customer profile', async () => {
+    it('stores a normalized contact email on both application records while preserving phone authentication', async () => {
       tx.$queryRaw.mockResolvedValue([]);
       const contactEmail = 'contact@example.com';
 
       await registerCustomerAccount(
         prisma,
-        { ...dto, contactEmail },
+        { ...dto, contactEmail: ' Contact@Example.com ' },
         'identity',
         3,
         mobile,
@@ -340,8 +341,93 @@ describe('verified customer self-registration', () => {
       expect(tx.customerProfile.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ email: contactEmail }),
       });
-      expect(tx.user.create.mock.calls[0][0].data.email).toBeNull();
+      expect(tx.user.create.mock.calls[0][0].data.email).toBe(contactEmail);
       expect(tx.authProfile.create.mock.calls[0][0].data.email).toBeNull();
+    });
+
+    it('saves the submitted email on both records when reusing an unlinked shipping profile', async () => {
+      profile.email = 'old-shipping@example.com';
+      const result = await registerCustomerAccount(
+        prisma,
+        {
+          firstName: 'Олена',
+          lastName: 'Коваль',
+          contactEmail: 'new@example.com',
+        },
+        'identity',
+        3,
+        mobile,
+        null,
+        { challengeCreatedAt, lookupOnly: false },
+      );
+      expect(result.email).toBe('new@example.com');
+      expect(tx.customerProfile.updateMany).toHaveBeenCalledWith({
+        where: { id: 301, businessId: 3 },
+        data: { email: 'new@example.com' },
+      });
+      expect(tx.authProfile.create.mock.calls[0][0].data.email).toBeNull();
+    });
+
+    it('saves the contact email when attaching an existing unlinked user', async () => {
+      tx.authProfile.findUnique.mockResolvedValue({
+        user: { ...account, email: null, customerProfileId: null },
+      });
+      const result = await registerCustomerAccount(
+        prisma,
+        { contactEmail: 'contact@example.com' },
+        'identity',
+        3,
+        mobile,
+        null,
+        { challengeCreatedAt, lookupOnly: false },
+      );
+      expect(result.email).toBe('contact@example.com');
+      expect(tx.user.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { customerProfileId: 301, email: 'contact@example.com' },
+        }),
+      );
+      expect(tx.user.create).not.toHaveBeenCalled();
+      expect(tx.authProfile.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a duplicate contact email before writing either record', async () => {
+      tx.user.findFirst.mockResolvedValue({ id: 99 });
+      await expect(
+        registerCustomerAccount(
+          prisma,
+          { contactEmail: 'taken@example.com' },
+          'identity',
+          3,
+          mobile,
+          null,
+          { challengeCreatedAt, lookupOnly: false },
+        ),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(tx.customerProfile.updateMany).not.toHaveBeenCalled();
+      expect(tx.customerProfile.create).not.toHaveBeenCalled();
+      expect(tx.user.create).not.toHaveBeenCalled();
+      expect(tx.authProfile.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps lookup and linked-account retries free of contact writes', async () => {
+      const args = { contactEmail: 'contact@example.com' };
+      await expect(
+        registerCustomerAccount(prisma, args, 'identity', 3, mobile, null, {
+          challengeCreatedAt,
+          lookupOnly: true,
+        }),
+      ).resolves.toBeNull();
+      tx.authProfile.findUnique.mockResolvedValue({ user: account });
+      await expect(
+        registerCustomerAccount(prisma, args, 'identity', 3, mobile, null, {
+          challengeCreatedAt,
+          lookupOnly: false,
+        }),
+      ).resolves.toMatchObject({ id: account.id });
+      expect(tx.customerProfile.updateMany).not.toHaveBeenCalled();
+      expect(tx.user.updateMany).not.toHaveBeenCalled();
+      expect(tx.user.create).not.toHaveBeenCalled();
     });
 
     it('links one active unlinked customer after registration completes', async () => {

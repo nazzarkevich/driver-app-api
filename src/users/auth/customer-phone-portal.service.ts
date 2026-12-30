@@ -884,12 +884,12 @@ export class CustomerPhonePortalService {
       : null;
   }
 
-  private async linkedAccount(identityId: string) {
+  private async portalAccount(identityId: string) {
     const businessId = await this.businesses.getDefaultBusinessId();
     const user = await this.prisma.user.findFirst({
       where: {
         businessId,
-        business: { isActive: true },
+        business: { isActive: true, isDeleted: false },
         type: UserType.Customer,
         isAdmin: false,
         isSuperAdmin: false,
@@ -900,18 +900,34 @@ export class CustomerPhonePortalService {
           some: { provider: AuthProvider.Supabase, providerId: identityId },
         },
       },
-      select: { id: true, firstName: true, lastName: true },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        businessId: true,
+        customerProfileId: true,
+      },
     });
     if (!user)
       throw new UnauthorizedException('An active customer account is required');
     return user;
   }
 
+  private async linkedAccount(identityId: string) {
+    const { id, firstName, lastName } = await this.portalAccount(identityId);
+    return { id, firstName, lastName };
+  }
+
   async session(access: string) {
+    const { id, firstName, lastName } = await this.memberSession(access);
+    return { id, firstName, lastName };
+  }
+
+  async memberSession(access: string) {
     if (!access) throw new UnauthorizedException();
     const { data, error } = await this.supabase.client.auth.getUser(access);
     if (error || !data.user) throw new UnauthorizedException();
-    return this.linkedAccount(data.user.id);
+    return this.portalAccount(data.user.id);
   }
 
   async refresh(refreshToken: string) {

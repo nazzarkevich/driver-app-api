@@ -1,3 +1,5 @@
+import { MembersController } from './members/members.controller';
+import { MembersService } from './members/members.service';
 import { BusinessesModule } from 'src/businesses/businesses.module';
 import { CustomerPhonePortalController } from './auth/customer-phone-portal.controller';
 import { CustomerPhonePortalService } from './auth/customer-phone-portal.service';
@@ -24,8 +26,14 @@ import { SupabaseModule } from 'src/supabase/supabase.module';
     SupabaseModule,
     BusinessesModule,
   ],
-  controllers: [UsersController, AuthController, CustomerPhonePortalController],
+  controllers: [
+    MembersController,
+    UsersController,
+    AuthController,
+    CustomerPhonePortalController,
+  ],
   providers: [
+    MembersService,
     UsersService,
     CustomerPhonePortalService,
     AccountDetailsUpdater,
