@@ -50,7 +50,10 @@ function setup(overrides: Record<string, unknown> = {}) {
       findUniqueOrThrow: jest.fn(async () => parcel),
     },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
-    parcelStatusTransition: { create: jest.fn().mockResolvedValue({}) },
+    parcelStatusTransition: {
+      create: jest.fn().mockResolvedValue({}),
+      findFirst: jest.fn(),
+    },
   };
   const prisma = {
     business: {
@@ -89,6 +92,87 @@ describe('parcel status operations', () => {
       }),
     );
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+  it.each([DeliveryStatus.Delivered, DeliveryStatus.Lost])(
+    'dispatches an address delivery before recording %s',
+    async (finalStatus) => {
+      const { service, tx } = setup({
+        deliveryStatus: DeliveryStatus.AtDestinationWarehouse,
+        destinationType: 'CustomerAddress',
+        destinationSnapshot: { type: 'CustomerAddress' },
+      });
+      const expectedUpdatedAt = now.toISOString();
+      const dispatched = await service.transitionStatus(
+        18,
+        { toStatus: DeliveryStatus.OutForDelivery, expectedUpdatedAt },
+        user,
+      );
+      expect(dispatched.deliveryStatus).toBe(DeliveryStatus.OutForDelivery);
+      expect(tx.parcelStatusTransition.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          fromStatus: DeliveryStatus.AtDestinationWarehouse,
+          toStatus: DeliveryStatus.OutForDelivery,
+        }),
+      });
+      const result = await service.transitionStatus(
+        18,
+        {
+          toStatus: finalStatus,
+          expectedUpdatedAt,
+          ...(finalStatus === DeliveryStatus.Lost && {
+            reason: 'Missing during delivery',
+          }),
+        },
+        user,
+      );
+      expect(result.deliveryStatus).toBe(finalStatus);
+    },
+  );
+
+  it('can undo dispatch and then record direct delivery', async () => {
+    const { service, tx } = setup({
+      deliveryStatus: DeliveryStatus.OutForDelivery,
+      destinationType: 'CustomerAddress',
+      destinationSnapshot: { type: 'CustomerAddress' },
+    });
+    tx.parcelStatusTransition.findFirst.mockResolvedValue({
+      fromStatus: DeliveryStatus.AtDestinationWarehouse,
+      toStatus: DeliveryStatus.OutForDelivery,
+      batchId: 'dispatch',
+    });
+    const expectedUpdatedAt = now.toISOString();
+    const returned = await service.reverseStatusTransition(
+      18,
+      { reason: 'Returned to warehouse', expectedUpdatedAt },
+      user,
+    );
+    expect(returned.deliveryStatus).toBe(DeliveryStatus.AtDestinationWarehouse);
+    const delivered = await service.transitionStatus(
+      18,
+      { toStatus: DeliveryStatus.Delivered, expectedUpdatedAt },
+      user,
+    );
+    expect(delivered.deliveryStatus).toBe(DeliveryStatus.Delivered);
+  });
+
+  it('blocks dispatch and status correction to OutForDelivery for Nova Poshta', async () => {
+    const { service, tx } = setup({
+      deliveryStatus: DeliveryStatus.AtDestinationWarehouse,
+    });
+    const body = {
+      toStatus: DeliveryStatus.OutForDelivery,
+      expectedUpdatedAt: now.toISOString(),
+      reason: 'Status correction',
+    };
+    await expect(
+      service.transitionStatus(18, body, user),
+    ).rejects.toMatchObject({
+      response: { code: 'PARCEL_DESTINATION_IS_NOVA_POST' },
+    });
+    await expect(service.correctStatus(18, body, user)).rejects.toMatchObject({
+      response: { code: 'PARCEL_DESTINATION_IS_NOVA_POST' },
+    });
+    expect(tx.parcel.updateMany).not.toHaveBeenCalled();
   });
   it('hands over atomically with normalized tracking and a timestamp', async () => {
     const { service, tx } = setup({

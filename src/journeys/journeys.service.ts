@@ -11,6 +11,7 @@ import {
 import { JourneyDto } from './dtos/journey.dto';
 import { JourneyNoteDto } from './dtos/journey-note.dto';
 import { ParcelDto } from 'src/parcels/dtos/parcel.dto';
+import { isNovaPostDestination } from 'src/parcels/parcel-status-rules';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { CreateJourneyDto } from './dtos/create-journey.dto';
 import { UpdateJourneyDto } from './dtos/update-journey.dto';
@@ -633,6 +634,7 @@ export class JourneysService extends BaseTenantService {
                     not: ParcelDestinationType.NovaPostWarehouse,
                   },
                 },
+                { deliveryStatus: DeliveryStatus.OutForDelivery },
                 { deliveryStatus: DeliveryStatus.AtNovaPostWarehouse },
               ],
             },
@@ -970,12 +972,40 @@ export class JourneysService extends BaseTenantService {
     return this.findOneForUser(id, currentUser);
   }
 
+  async dispatchParcels(
+    id: number,
+    body: TransitionJourneyDto,
+    currentUser: UserRequestType,
+  ): Promise<{ updatedCount: number }> {
+    return this.bulkParcelTransition(
+      id,
+      body,
+      currentUser,
+      DeliveryStatus.OutForDelivery,
+    );
+  }
+
   async deliverEligibleParcels(
     id: number,
     body: TransitionJourneyDto,
     currentUser: UserRequestType,
   ): Promise<{ updatedCount: number }> {
+    return this.bulkParcelTransition(
+      id,
+      body,
+      currentUser,
+      DeliveryStatus.Delivered,
+    );
+  }
+
+  private async bulkParcelTransition(
+    id: number,
+    body: TransitionJourneyDto,
+    currentUser: UserRequestType,
+    toStatus: 'OutForDelivery' | 'Delivered',
+  ): Promise<{ updatedCount: number }> {
     await this.findWritableJourneyForUser(id, currentUser);
+    const dispatching = toStatus === DeliveryStatus.OutForDelivery;
 
     const updatedCount = await this.prismaService.$transaction(
       async (tx) => {
@@ -983,57 +1013,75 @@ export class JourneysService extends BaseTenantService {
           where: { id, businessId: currentUser.businessId, isDeleted: false },
         });
         if (!journey) throw new NotFoundException('Journey not found');
+        if (journey.closedAt || journey.isArchived) {
+          throw new ConflictException(
+            'Closed or archived journeys cannot be changed',
+          );
+        }
         if (journey.status !== JourneyStatus.Completed) {
           throw new ConflictException(
-            'Parcels can be bulk delivered only after journey completion',
+            dispatching
+              ? 'Parcels can be dispatched only after journey completion'
+              : 'Parcels can be bulk delivered only after journey completion',
           );
         }
         if (journey.updatedAt.toISOString() !== body.expectedUpdatedAt) {
           throw new ConflictException('Journey was changed by another user');
         }
 
-        const eligible = await tx.parcel.findMany({
-          where: {
-            journeyId: id,
-            businessId: currentUser.businessId,
-            isDeleted: false,
-            isDamaged: false,
-            OR: [
-              {
+        const where: Prisma.ParcelWhereInput = {
+          journeyId: id,
+          businessId: currentUser.businessId,
+          isDeleted: false,
+          isDamaged: false,
+          ...(dispatching
+            ? {
+                isArchived: false,
                 deliveryStatus: DeliveryStatus.AtDestinationWarehouse,
-                destinationType: {
-                  not: ParcelDestinationType.NovaPostWarehouse,
-                },
-              },
-              { deliveryStatus: DeliveryStatus.AtNovaPostWarehouse },
-            ],
+                destinationType: ParcelDestinationType.CustomerAddress,
+              }
+            : {
+                OR: [
+                  {
+                    deliveryStatus: DeliveryStatus.AtDestinationWarehouse,
+                    destinationType: {
+                      not: ParcelDestinationType.NovaPostWarehouse,
+                    },
+                  },
+                  { deliveryStatus: DeliveryStatus.OutForDelivery },
+                  { deliveryStatus: DeliveryStatus.AtNovaPostWarehouse },
+                ],
+              }),
+        };
+        const candidates = await tx.parcel.findMany({
+          where,
+          select: {
+            id: true,
+            deliveryStatus: true,
+            destinationSnapshot: dispatching,
           },
-          select: { id: true, deliveryStatus: true },
         });
+        const eligible = dispatching
+          ? candidates.filter((parcel) => !isNovaPostDestination(parcel))
+          : candidates;
         if (eligible.length === 0) {
+          if (dispatching) return 0;
           throw new ConflictException('No parcels are ready for delivery');
         }
 
         const batchId = randomUUID();
-        const deliveredAt = new Date();
         const updateResult = await tx.parcel.updateMany({
           where: {
+            ...where,
             id: { in: eligible.map(({ id: parcelId }) => parcelId) },
-            deliveryStatus: {
-              in: [
-                DeliveryStatus.AtDestinationWarehouse,
-                DeliveryStatus.AtNovaPostWarehouse,
-              ],
-            },
           },
-          data: {
-            deliveryStatus: DeliveryStatus.Delivered,
-            deliveredAt,
-          },
+          data: dispatching
+            ? { deliveryStatus: toStatus }
+            : { deliveryStatus: toStatus, deliveredAt: new Date() },
         });
         if (updateResult.count !== eligible.length) {
           throw new ConflictException(
-            'Journey manifest changed during bulk delivery',
+            'Journey manifest changed during bulk parcel update',
           );
         }
         await tx.parcelStatusTransition.createMany({
@@ -1043,7 +1091,7 @@ export class JourneysService extends BaseTenantService {
             journeyId: id,
             batchId,
             fromStatus: parcel.deliveryStatus,
-            toStatus: DeliveryStatus.Delivered,
+            toStatus,
             actorId: currentUser.id,
           })),
         });
@@ -1053,9 +1101,11 @@ export class JourneysService extends BaseTenantService {
           currentUser,
           id,
           batchId,
-          DeliveryStatus.Delivered,
-          'ParcelDelivered',
-          'Bulk delivered from journey manifest',
+          toStatus,
+          dispatching ? 'ParcelOutForDelivery' : 'ParcelDelivered',
+          dispatching
+            ? 'Dispatched from journey manifest'
+            : 'Bulk delivered from journey manifest',
         );
         return updateResult.count;
       },

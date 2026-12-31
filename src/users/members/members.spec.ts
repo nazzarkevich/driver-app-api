@@ -16,7 +16,6 @@ describe('member parcels', () => {
   const parcel = {
     findMany: jest.fn(),
     findFirst: jest.fn(),
-    count: jest.fn(),
   };
   const scope = {
     businessId: 7,
@@ -27,7 +26,9 @@ describe('member parcels', () => {
     if (token !== 'valid') throw new UnauthorizedException();
     return { id: 99, customerProfileId: 12, businessId: 7 };
   });
+  const auditLog = { findMany: jest.fn() };
   const row = {
+    id: 88,
     trackingNumber: 'SLV123',
     senderId: 12,
     deliveryStatus: 'InTransit',
@@ -35,9 +36,25 @@ describe('member parcels', () => {
     weight: '4.5',
     price: '20',
     paymentCurrency: 'GBP',
-    originSnapshot: { city: 'London', street: 'private' },
-    destinationSnapshot: { cityName: 'Львів', contactPhone: 'private' },
-    sender: { firstName: 'Me' },
+    originSnapshot: {
+      city: 'London',
+      street: 'Park Road',
+      building: '24',
+      flat: '2',
+      postcode: 'SW19 2AB',
+      countryIsoCode: 'GB',
+      note: 'private',
+    },
+    destinationType: 'NovaPostWarehouse',
+    destinationSnapshot: {
+      type: 'NovaPostWarehouse',
+      cityName: 'Львів',
+      warehouseNumber: '18',
+      shortAddress: 'вул. Шевченка, 24',
+      contactName: 'Ольга Іваненко',
+      contactPhone: 'private',
+    },
+    sender: { firstName: 'Olena', lastName: 'Koval' },
     recipient: { firstName: 'Olha', lastName: 'Test' },
     pickedUpAt: new Date('2026-11-02'),
     deliveredAt: null,
@@ -64,7 +81,8 @@ describe('member parcels', () => {
           provide: PrismaService,
           useValue: {
             parcel,
-            $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
+            auditLog,
+            $transaction: (run: (tx: unknown) => unknown) => run({ parcel }),
           },
         },
       ],
@@ -87,7 +105,7 @@ describe('member parcels', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     parcel.findMany.mockResolvedValue([]);
-    parcel.count.mockResolvedValue(0);
+    parcel.findFirst.mockResolvedValue(null);
   });
   const get = (path: string) =>
     request(app.getHttpServer())
@@ -107,75 +125,79 @@ describe('member parcels', () => {
 
   it('distinguishes first, empty, and all active parcels without profile data', async () => {
     expect((await get('home').expect(200)).body.state).toBe('first_parcel');
-    parcel.count.mockResolvedValue(3);
+    parcel.findMany.mockResolvedValueOnce([
+      { ...row, deliveryStatus: 'Delivered' },
+    ]);
     expect((await get('home').expect(200)).body.state).toBe('empty');
     parcel.findMany.mockResolvedValue([
       row,
-      { ...row, senderId: 4, trackingNumber: 'SLV456' },
+      {
+        ...row,
+        id: 89,
+        senderId: 4,
+        trackingNumber: 'SLV456',
+        destinationType: 'CustomerAddress',
+        destinationSnapshot: { city: 'London' },
+        destinationAddress: { country: { isoCode: 'GB' } },
+      },
     ]);
     const { body } = await get('home').expect(200);
     expect(body).toMatchObject({
       state: 'active',
-      historyCount: 3,
+      historyCount: 0,
       activeParcels: [
-        { direction: 'sent', origin: 'London', destination: 'Львів' },
-        { direction: 'received' },
+        {
+          direction: 'sent',
+          origin: 'London',
+          destination: 'Львів',
+          routeToUk: false,
+        },
+        { direction: 'received', routeToUk: true },
       ],
     });
     expect(JSON.stringify(body)).not.toMatch(
       /private|Olha|senderId|price|counterparty/,
     );
-    const [owner, active] = parcel.findMany.mock.calls[0][0].where.AND;
-    expect(owner).toEqual(scope);
-    expect(active).toEqual({
-      isArchived: false,
-      deliveryStatus: {
-        in: [
-          'AwaitingPickup',
-          'PickedUp',
-          'AtOriginWarehouse',
-          'InTransit',
-          'AtDestinationWarehouse',
-          'AtNovaPostWarehouse',
-        ],
-      },
+    expect(parcel.findMany.mock.calls[0][0].where).toEqual(scope);
+    expect(parcel.findMany.mock.calls.at(-1)[0].where).toEqual({
+      ...scope,
+      id: { in: [88, 89] },
     });
-    expect(parcel.count.mock.calls[0][0].where.AND).toEqual([
-      scope,
-      {
-        OR: [
-          { isArchived: true },
-          { deliveryStatus: { notIn: active.deliveryStatus.in } },
-        ],
-      },
-    ]);
   });
 
   it('scopes filters and counts and paginates history independently', async () => {
-    parcel.findMany.mockResolvedValue([row]);
-    parcel.count
-      .mockResolvedValueOnce(7)
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(9);
+    const history = Array.from({ length: 7 }, (_, i) => ({
+      ...row,
+      id: 100 - i,
+      trackingNumber: 'SLV' + (100 - i),
+      deliveryStatus: 'Delivered',
+    }));
+    parcel.findMany
+      .mockResolvedValueOnce([...history, row])
+      .mockResolvedValueOnce(history)
+      .mockResolvedValueOnce(history.slice(3, 6));
     const { body } = await get(
       'parcels?tab=history&search=Olha&status=Delivered&from=2026-11-01&to=2026-11-30&page=2&limit=3&customerProfileId=4',
     ).expect(200);
     expect(body).toMatchObject({
-      items: [{ counterparty: 'Olha Test' }],
+      items: ['SLV97', 'SLV96', 'SLV95'].map((trackingNumber) => ({
+        trackingNumber,
+        counterparty: 'Olha Test',
+      })),
       page: 2,
       limit: 3,
       total: 7,
-      activeCount: 2,
-      historyCount: 9,
+      activeCount: 1,
+      historyCount: 7,
     });
-    const args = parcel.findMany.mock.calls[0][0];
-    expect(args).toMatchObject({
-      skip: 3,
-      take: 3,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
-    expect(args.where.AND[0]).toEqual(scope);
-    expect(args.where.AND[2].AND).toEqual([
+    const [index, filtered, page] = parcel.findMany.mock.calls.map(
+      ([args]) => args,
+    );
+    expect(index.where).toEqual(scope);
+    expect(index.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
+    expect(page.where).toEqual({ ...scope, id: { in: [97, 96, 95] } });
+    expect(filtered.where.AND).toEqual([
+      scope,
       { deliveryStatus: 'Delivered' },
       {
         createdAt: { gte: new Date('2026-11-01'), lt: new Date('2026-12-01') },
@@ -186,8 +208,6 @@ describe('member parcels', () => {
         ]),
       },
     ]);
-    for (const [args] of parcel.count.mock.calls)
-      expect(args.where.AND[0]).toEqual(scope);
   });
   it.each([
     'page=0',
@@ -200,7 +220,7 @@ describe('member parcels', () => {
     await get('parcels?' + query).expect(400);
     expect(parcel.findMany).not.toHaveBeenCalled();
   });
-  it('scopes a single parcel and omits staff and address data', async () => {
+  it('scopes a single parcel and exposes shipment addresses without staff metadata or private fields', async () => {
     parcel.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(row);
     await get('parcels/OTHER').expect(404);
     expect(parcel.findFirst.mock.calls[0][0].where).toEqual({
@@ -212,7 +232,66 @@ describe('member parcels', () => {
       'PickedUp',
       'InTransit',
     ]);
+    expect(body.sender).toEqual({
+      name: 'Olena Koval',
+      address: 'Park Road, 24, кв. 2, London, SW19 2AB, Велика Британія',
+    });
+    expect(body.recipient).toEqual({
+      name: 'Ольга Іваненко',
+      address: 'Нова пошта, відділення № 18, вул. Шевченка, 24, Львів, Україна',
+    });
     expect(JSON.stringify(body)).not.toMatch(/private|batchId|senderId/);
+  });
+
+  it('reads the latest damage timestamp for the scoped parcel', async () => {
+    parcel.findFirst.mockResolvedValueOnce({ ...row, isDamaged: true });
+    auditLog.findMany.mockResolvedValueOnce([
+      {
+        entityId: '88',
+        createdAt: new Date('2026-11-06'),
+      },
+    ]);
+    const { body } = await get('parcels/SLV123').expect(200);
+    expect(body).toMatchObject({
+      issue: 'damaged',
+      damagedAt: '2026-11-06T00:00:00.000Z',
+    });
+    expect(auditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          businessId: 7,
+          entityId: { in: ['88'] },
+        }),
+        select: { entityId: true, createdAt: true },
+      }),
+    );
+  });
+
+  it('recognizes a legacy lost parcel without querying damage reports', async () => {
+    parcel.findFirst.mockResolvedValueOnce({ ...row, isLost: true });
+    const { body } = await get('parcels/SLV123').expect(200);
+    expect(body).toMatchObject({ issue: 'lost', damagedAt: null });
+    expect(auditLog.findMany).not.toHaveBeenCalled();
+  });
+
+  it('shows dispatch in tracking and accepts the active status filter', async () => {
+    const dispatched = {
+      ...row,
+      deliveryStatus: 'OutForDelivery',
+      statusTransitions: [
+        ...row.statusTransitions,
+        {
+          toStatus: 'OutForDelivery',
+          createdAt: new Date('2026-11-04'),
+          batchId: 'dispatch',
+        },
+      ],
+    };
+    parcel.findFirst.mockResolvedValueOnce(dispatched);
+    const { body } = await get('parcels/SLV123').expect(200);
+    expect(body.deliveryStatus).toBe('OutForDelivery');
+    expect(body.timeline.at(-1)).toMatchObject({ status: 'OutForDelivery' });
+    await get('parcels?tab=active&status=OutForDelivery').expect(200);
   });
 
   it('does not include reversed status changes in the timeline', async () => {
@@ -250,8 +329,131 @@ describe('member parcels', () => {
       limit: 6,
       items: [{ counterparty: 'Jane', direction: 'received' }],
     });
-    expect(parcel.findMany.mock.calls[0][0].where.AND[1].isArchived).toBe(
-      false,
+    expect(parcel.findMany.mock.calls[0][0].where).toEqual(scope);
+  });
+
+  it('groups before pagination and searches by a secondary tracking number', async () => {
+    const first = { ...row, groupId: 'group' };
+    const second = {
+      ...first,
+      id: 89,
+      trackingNumber: 'SLV456',
+      deliveryStatus: 'Delivered',
+      weight: '2.25',
+      price: '9.99',
+    };
+    const single = { ...row, id: 87, trackingNumber: 'SLV789' };
+    const rows = [second, first, single];
+    parcel.findMany
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([second, first])
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([single])
+      .mockResolvedValueOnce(rows)
+      .mockResolvedValueOnce([second])
+      .mockResolvedValueOnce([first, second]);
+    const { body: page } = await get('parcels?limit=1').expect(200);
+    expect(page).toMatchObject({
+      total: 2,
+      activeCount: 2,
+      historyCount: 0,
+      items: [
+        {
+          trackingNumber: 'SLV123',
+          groupSize: 2,
+          deliveredCount: 1,
+          mixedStatus: true,
+          deliveryStatus: 'InTransit',
+          weight: '6.75',
+          price: '29.99',
+        },
+      ],
+    });
+    expect(
+      (await get('parcels?limit=1&page=2').expect(200)).body.items[0]
+        .trackingNumber,
+    ).toBe('SLV789');
+    const { body: search } = await get('parcels?search=SLV456').expect(200);
+    expect(search.total).toBe(1);
+    expect(search.items).toEqual(page.items);
+    expect(parcel.findMany.mock.calls.at(-1)[0].where).toEqual({
+      ...scope,
+      id: { in: [88, 89] },
+    });
+  });
+
+  it('shows one active card and keeps mixed groups out of history', async () => {
+    const first = { ...row, groupId: 'group' };
+    const second = { ...first, id: 89, deliveryStatus: 'Delivered' };
+    const archived = { ...row, id: 90, isArchived: true };
+    parcel.findMany
+      .mockResolvedValueOnce([archived, second, first])
+      .mockResolvedValueOnce([first, second]);
+    const { body } = await get('home').expect(200);
+    expect(body.activeParcels).toHaveLength(1);
+    expect(body.activeParcels[0]).toMatchObject({
+      groupSize: 2,
+      deliveredCount: 1,
+      deliveryStatus: 'InTransit',
+    });
+    expect(body.historyCount).toBe(1);
+  });
+
+  it('counts completed groups once and avoids summing different currencies', async () => {
+    const first = { ...row, groupId: 'group', deliveryStatus: 'Delivered' };
+    const second = {
+      ...first,
+      id: 89,
+      trackingNumber: 'SLV456',
+      paymentCurrency: 'UAH',
+    };
+    parcel.findMany.mockResolvedValue([second, first]);
+    const { body } = await get('parcels?tab=history').expect(200);
+    expect(body).toMatchObject({
+      activeCount: 0,
+      historyCount: 1,
+      total: 1,
+      items: [
+        {
+          groupSize: 2,
+          deliveredCount: 2,
+          mixedStatus: false,
+          currency: null,
+          price: null,
+        },
+      ],
+    });
+  });
+
+  it('resolves any seat to the same scoped breakdown without leaking internal group data', async () => {
+    const first = { ...row, groupId: 'group' };
+    const second = {
+      ...first,
+      id: 89,
+      trackingNumber: 'SLV456',
+      deliveryStatus: 'Lost',
+      weight: '2',
+    };
+    parcel.findFirst.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    parcel.findMany.mockResolvedValue([first, second]);
+    const { body } = await get('parcels/SLV456').expect(200);
+    expect(body).toEqual((await get('parcels/SLV123').expect(200)).body);
+    expect(body).toMatchObject({
+      groupSize: 2,
+      issue: 'lost',
+      weight: '6.5',
+      seats: [
+        { trackingNumber: 'SLV123', weight: '4.5' },
+        { trackingNumber: 'SLV456', issue: 'lost', weight: '2' },
+      ],
+    });
+    expect(body.seats[0].timeline).toHaveLength(2);
+    expect(parcel.findMany.mock.calls[0][0].where).toEqual({
+      ...scope,
+      groupId: 'group',
+    });
+    expect(JSON.stringify(body)).not.toMatch(
+      /private|groupId|senderId|batchId/,
     );
   });
 });

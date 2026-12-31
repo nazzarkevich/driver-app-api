@@ -618,13 +618,15 @@ export class ParcelsService extends BaseTenantService {
 
     const exceptional = !parcelActiveStages.includes(parcel.deliveryStatus);
     const [lastActive, problemTransition, damageLog] = await Promise.all([
-      exceptional
+      exceptional || parcel.deliveryStatus === DeliveryStatus.Delivered
         ? this.prismaService.parcelStatusTransition.findFirst({
             where: {
               parcelId: id,
               businessId: parcel.businessId,
               fromStatus: { in: parcelActiveStages },
-              toStatus: { notIn: parcelActiveStages },
+              toStatus: exceptional
+                ? { notIn: parcelActiveStages }
+                : DeliveryStatus.Delivered,
             },
             orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           })
@@ -2858,7 +2860,12 @@ export class ParcelsService extends BaseTenantService {
         DeliveryStatus.Lost,
       ],
       [DeliveryStatus.AtDestinationWarehouse]: [
+        DeliveryStatus.OutForDelivery,
         DeliveryStatus.AtNovaPostWarehouse,
+        DeliveryStatus.Delivered,
+        DeliveryStatus.Lost,
+      ],
+      [DeliveryStatus.OutForDelivery]: [
         DeliveryStatus.Delivered,
         DeliveryStatus.Lost,
       ],
@@ -2906,6 +2913,15 @@ export class ParcelsService extends BaseTenantService {
         requireProblemReason(body.reason);
       }
 
+      if (
+        body.toStatus === DeliveryStatus.OutForDelivery &&
+        isNovaPostDestination(parcel)
+      ) {
+        statusConflict(
+          'PARCEL_DESTINATION_IS_NOVA_POST',
+          'Only address deliveries can go out for delivery',
+        );
+      }
       if (
         body.toStatus === DeliveryStatus.AtNovaPostWarehouse &&
         !isNovaPostDestination(parcel)
@@ -3182,6 +3198,15 @@ export class ParcelsService extends BaseTenantService {
         throw new ConflictException('Parcel already has this status');
       }
       if (
+        body.toStatus === DeliveryStatus.OutForDelivery &&
+        isNovaPostDestination(parcel)
+      ) {
+        statusConflict(
+          'PARCEL_DESTINATION_IS_NOVA_POST',
+          'Only address deliveries can go out for delivery',
+        );
+      }
+      if (
         body.toStatus === DeliveryStatus.AtNovaPostWarehouse &&
         !isNovaPostDestination(parcel)
       ) {
@@ -3201,6 +3226,7 @@ export class ParcelsService extends BaseTenantService {
         DeliveryStatus.AtOriginWarehouse,
         DeliveryStatus.InTransit,
         DeliveryStatus.AtDestinationWarehouse,
+        DeliveryStatus.OutForDelivery,
         DeliveryStatus.AtNovaPostWarehouse,
         DeliveryStatus.Delivered,
       ];

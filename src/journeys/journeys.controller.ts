@@ -101,6 +101,20 @@ export class JourneysController {
     return this.journeysService.completeJourney(id, body, currentUser);
   }
 
+  @Post('/:id/parcels/out-for-delivery')
+  @Permissions(Permission.JOURNEY_COMPLETE, Permission.PARCEL_STATUS_UPDATE)
+  dispatchParcels(
+    @CurrentUser() currentUser: UserRequestType,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: TransitionJourneyDto,
+    @Query('businessId') businessId?: string,
+  ): Promise<{ updatedCount: number }> {
+    return this.journeysService.dispatchParcels(id, body, {
+      ...currentUser,
+      businessId: resolveBusinessScope(currentUser, businessId),
+    });
+  }
+
   @Post('/:id/parcels/deliver')
   @Permissions(Permission.JOURNEY_COMPLETE)
   deliverEligibleParcels(

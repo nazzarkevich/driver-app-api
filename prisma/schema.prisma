@@ -947,6 +947,7 @@ enum DeliveryStatus {
   AtOriginWarehouse
   InTransit
   AtDestinationWarehouse
+  OutForDelivery
   AtNovaPostWarehouse
   Delivered
   Cancelled

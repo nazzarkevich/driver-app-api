@@ -6,6 +6,7 @@ export const parcelActiveStages: DeliveryStatus[] = [
   DeliveryStatus.AtOriginWarehouse,
   DeliveryStatus.InTransit,
   DeliveryStatus.AtDestinationWarehouse,
+  DeliveryStatus.OutForDelivery,
   DeliveryStatus.AtNovaPostWarehouse,
   DeliveryStatus.Delivered,
 ];
